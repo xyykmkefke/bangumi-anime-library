@@ -1507,6 +1507,27 @@ async function main() {
       importResult,
     );
 
+    // 导入一份与本地完全一致的备份：不能报「合并 N 部」，也不能给撤销按钮——
+    // 同一个函数已经算出 touched 为空，再报改动数就是自相矛盾
+    const importNoop = await cdp.evaluate(`(async () => {
+      const stored = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}');
+      const items = Object.keys(stored).map((id) => ({ id: Number(id), status: stored[id].s }));
+      const dt = new DataTransfer();
+      dt.items.add(new File([JSON.stringify({ version: 3, items, deleted: {} })], 'same.json', { type: 'application/json' }));
+      const input = document.getElementById('fileInput');
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 800));
+      const toastEl = document.getElementById('toast');
+      return [toastEl.textContent, toastEl.querySelector('button') ? 'undo' : 'no-undo'].join('|');
+    })()`);
+    const noopParts = importNoop.split('|');
+    check(
+      '导入无变化时不报改动数',
+      /^导入完成：没有需要变更的内容/.test(noopParts[0] || '') && noopParts[1] === 'no-undo',
+      importNoop,
+    );
+
     // 季度分组：分组标题 + 卡片总数不变，可切回普通网格
     const groupInfo = await cdp.evaluate(`(() => {
       document.getElementById('groupBtn').click();

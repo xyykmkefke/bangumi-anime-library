@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.47">
+<meta name="version" content="1.6.48">
 <style>
   :root {
     --bg: #0d0f14;
@@ -2518,7 +2518,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.47</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.48</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -6947,7 +6947,11 @@
           (epClamped ? '，' + epClamped + ' 部进度超出总话数已按上限收拢' : '');
         // 一条都没动就不给撤销按钮：一个点了什么都不会发生的按钮比没有更差
         if (!Object.keys(touched).length) {
-          toast(summary);
+          // 一条都没变时不能报「合并 N 部」：同一个函数刚刚算出 touched 为空
+          // （所以不给撤销按钮），却把「匹配到的条数」当成改动数报出来——
+          // 用户会以为导入更新了内容，刷新后发现跟导入前一模一样。
+          toast('导入完成：没有需要变更的内容' +
+            (skipped ? '，跳过 ' + skipped + ' 条无效记录' : ''));
           return;
         }
         toast(summary, {

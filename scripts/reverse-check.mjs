@@ -606,6 +606,13 @@ const CASES = [
       (d.getMonth() + 1) + '/' + d.getDate();`,
     before: `    el.textContent = '上次备份 ' + (d.getMonth() + 1) + '/' + d.getDate();`,
   },
+  // ---- 第二十一轮（2026-11-29）：导入无变化仍报「合并 N 部」 ----
+  {
+    name: '导入无变化时不报改动数',
+    after: `          toast('导入完成：没有需要变更的内容' +
+            (skipped ? '，跳过 ' + skipped + ' 条无效记录' : ''));`,
+    before: `          toast(summary);`,
+  },
 ];
 
 function run(cmd, args, opts = {}) {
