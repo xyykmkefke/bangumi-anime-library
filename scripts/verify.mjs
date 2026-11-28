@@ -601,6 +601,47 @@ async function main() {
     })()`);
     check('多关键词搜索取交集并全部高亮', multiInfo === 'true|true|true|true', multiInfo);
 
+    // 兜底匹配里的查询词归一化必须只算一次：把一段长文本粘进搜索框，
+    // 原先会对上万个条目各归一化一遍（2000 字实测 3.7 秒白屏）。
+    // 用「绝对耗时 + 相对耗时」双判据：相对判据抵消机器快慢，绝对判据兜住长串本身。
+    const longPaste = await cdp.evaluate(`(async () => {
+      const grid = document.getElementById('grid');
+      const input = document.getElementById('search');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const clear = async () => {
+        input.value = '';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        await wait(400);
+      };
+      const measure = (len) => new Promise((resolve) => {
+        const baseline = grid.querySelectorAll('.card').length;
+        const t0 = performance.now();
+        input.value = '\\u3042'.repeat(len);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        const tick = () => {
+          if (grid.querySelectorAll('.card').length !== baseline) { resolve(performance.now() - t0); return; }
+          if (performance.now() - t0 > 9000) { resolve(-1); return; }
+          setTimeout(tick, 16);
+        };
+        tick();
+      });
+      await clear();
+      const short = await measure(200);
+      await clear();
+      const long = await measure(2000);
+      await clear();
+      return JSON.stringify({
+        short: Math.round(short),
+        long: Math.round(long),
+        ratio: short > 0 && long > 0 ? Math.round((long / short) * 100) / 100 : -1,
+      });
+    })()`);
+    let pasteState = {};
+    try { pasteState = JSON.parse(longPaste); } catch {}
+    check('超长搜索串 2000 字内不阻塞主线程',
+      pasteState.long > 0 && pasteState.long < 1500 && pasteState.ratio > 0 && pasteState.ratio < 3,
+      longPaste);
+
     // ---------- 多语言 / 别名搜索维度 ----------
     // 断言直接调用页面内的 __searchProbe 跑真实匹配管线，而不是在测试里重写一份逻辑：
     // 重写等于测副本，改了实现也不会让断言变红。

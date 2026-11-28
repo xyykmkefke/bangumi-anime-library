@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.37">
+<meta name="version" content="1.6.38">
 <style>
   :root {
     --bg: #0d0f14;
@@ -2518,7 +2518,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.37</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.38</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -3710,6 +3710,16 @@
   function compactText(s) {
     return normalizeText(s).replace(/[\s!-/:-@[-`{-~·・、。，．：；！？「」『』（）【】《》〈〉〜～—–―…＆＃＠×÷]/g, '');
   }
+  // 查询词在一整轮筛选里是同一个串：兜底分支对每个条目都调一次 compactText，
+  // 粘贴一段长文本进搜索框时等于把同一个串归一化上万遍（实测 4000 字要卡 8 秒）。
+  // 只缓存「当前查询词」这一个值，容量恒为 1。
+  var compactTokenCache = { raw: null, val: '' };
+  function compactToken(s) {
+    if (compactTokenCache.raw === s) return compactTokenCache.val;
+    compactTokenCache.raw = s;
+    compactTokenCache.val = compactText(s);
+    return compactTokenCache.val;
+  }
   var compactCache = new Map();
   function compactField(x, key, raw) {
     var ck = x.i + '\u0000c' + key;
@@ -4013,7 +4023,7 @@
       if (String(x.py || '').indexOf(token) >= 0) return true;
     }
     if (loose) {
-      var t = compactText(token);
+      var t = compactToken(token);
       if (t) {
         if (compactField(x, 'cn', x.cn).indexOf(t) >= 0) return true;
         if (compactField(x, 'n', x.n).indexOf(t) >= 0) return true;

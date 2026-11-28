@@ -523,6 +523,12 @@ const CASES = [
     try { localStorage.setItem(VIEWS_KEY, JSON.stringify(arr.slice(0, VIEWS_MAX))); return true; }`,
     before: `    try { localStorage.setItem(VIEWS_KEY, JSON.stringify(arr.slice(0, VIEWS_MAX))); return true; }`,
   },
+  // ---- 第十轮（2026-11-28）：兜底匹配把长查询词的归一化对每个条目各算一遍 ----
+  {
+    name: '超长搜索串 2000 字内不阻塞主线程',
+    after: `      var t = compactToken(token);`,
+    before: `      var t = compactText(token);`,
+  },
 ];
 
 function run(cmd, args, opts = {}) {
