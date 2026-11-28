@@ -169,6 +169,21 @@ const RUN = (seed, steps) => `
     const cards = gridEl.querySelectorAll('.card').length;
     const empty = document.getElementById('empty');
     if (flat && cards === 0 && empty.hidden) problems.push(tag + ' 0 cards but empty hidden');
+    // ⑥ 结果栏的数字必须等于真的渲染出来的卡片数（分页时只比「没有更多」的情况）。
+    //    v1.6.34 抓到过「收藏 3 部」与列表 1 部同屏，这条把它变成可执行检查。
+    const more = document.getElementById('loadMore');
+    const paged = more && !more.hidden;
+    const label = Number((document.getElementById('resultCount') || {}).textContent);
+    if (flat && !paged && isFinite(label) && label !== cards) {
+      problems.push(tag + ' resultCount=' + label + ' 但渲染 ' + cards + ' 张');
+    }
+    // ⑦ 看板四列的卡片合计必须等于结果栏数字
+    if (/board/.test(gridEl.className || '')) {
+      const colCards = gridEl.querySelectorAll('.card').length;
+      if (isFinite(label) && label !== colCards) {
+        problems.push(tag + ' 看板列合计=' + colCards + ' 但结果栏=' + label);
+      }
+    }
   };
 
   const actions = [

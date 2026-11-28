@@ -2671,6 +2671,124 @@ async function main() {
     })()`);
     check('可保存并套用筛选视图', viewInfo === '1|测试视图|true', viewInfo);
 
+    // 视图是「浏览状态」的第三个出入口（另外两个是 hash 与 prefs）。上一条只验了搜索词，
+    // 这里把 16 个字段分两批摆成非默认值，保存后全部改掉再套用，用 hash 比对还原是否完整
+    // ——hash 就是浏览状态的标准序列化（去掉 t 与 d：主题不随视图保存，详情不是浏览状态）。
+    const viewRoundTrip = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const norm = () => String(location.hash || '').replace(/^#/, '').split('&')
+        .filter((p) => p && !/^(d|t)=/.test(p)).join('&');
+      localStorage.removeItem('yuc_views_v1');
+      window.prompt = () => '全字段视图';
+
+      // 第一批：全部番剧的筛选/排序/视图/搜索
+      document.querySelectorAll('.tab')[0].click();
+      await wait(250);
+      document.querySelector('#years [data-year="2023"]').click();
+      document.querySelector('#seasons [data-season="4"]').click();
+      await wait(250);
+      const setSel = (id, value) => {
+        const el = document.getElementById(id);
+        el.value = value;
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      const pOpt = [...document.getElementById('platform').options].map((o) => o.value).filter((v) => v !== 'all')[0];
+      const rOpt = [...document.getElementById('region').options].map((o) => o.value).filter((v) => v !== 'all')[0];
+      const gOpt = [...document.getElementById('genre').options].map((o) => o.value).filter((v) => v !== 'all')[0];
+      if (pOpt) setSel('platform', pOpt);
+      if (rOpt) setSel('region', rOpt);
+      if (gOpt) setSel('genre', gOpt);
+      setSel('sort', 'name');
+      setSel('viewSelect', 'list');
+      const input = document.getElementById('search');
+      input.value = 'fate';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await wait(500);
+      const beforeAll = norm();
+      document.getElementById('viewsBtn').click();
+      await wait(200);
+      document.querySelector('[data-view-save]').click();
+      await wait(300);
+
+      // 全部改回默认
+      document.querySelector('#years [data-year="all"]').click();
+      document.querySelector('#seasons [data-season="all"]').click();
+      await wait(250);
+      setSel('platform', 'all');
+      setSel('region', 'all');
+      setSel('genre', 'all');
+      setSel('sort', 'score');
+      setSel('viewSelect', 'grid');
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await wait(400);
+      const changedAll = norm();
+      document.getElementById('viewsBtn').click();
+      await wait(200);
+      let apply = document.querySelector('[data-view-apply="0"]');
+      if (!apply) return 'no-apply';
+      apply.click();
+      await wait(500);
+      const afterAll = norm();
+      const phase1 = beforeAll === afterAll && changedAll !== beforeAll;
+
+      // 第二批：我的番剧的状态筛选 / 分组 / 视图 / 排序
+      document.querySelectorAll('.tab')[1].click();
+      await wait(300);
+      const stBtn = document.querySelector('#statusRow [data-status="doing"]');
+      if (stBtn) stBtn.click();
+      await wait(250);
+      const gb = document.getElementById('groupBy');
+      gb.value = 'added';
+      gb.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(300);
+      setSel('viewSelect', 'list');
+      setSel('mineSort', 'name');
+      await wait(400);
+      const beforeMine = norm();
+      document.getElementById('viewsBtn').click();
+      await wait(200);
+      document.querySelector('[data-view-save]').click();
+      await wait(300);
+
+      const stAll = document.querySelector('#statusRow [data-status="all"]');
+      if (stAll) stAll.click();
+      await wait(250);
+      gb.value = 'air';
+      gb.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(300);
+      setSel('viewSelect', 'grid');
+      setSel('mineSort', 'recent');
+      await wait(400);
+      const changedMine = norm();
+      document.getElementById('viewsBtn').click();
+      await wait(200);
+      apply = document.querySelector('[data-view-apply="0"]');
+      if (!apply) return 'no-apply-2';
+      apply.click();
+      await wait(500);
+      const afterMine = norm();
+      const phase2 = beforeMine === afterMine && changedMine !== beforeMine;
+
+      localStorage.removeItem('yuc_views_v1');
+      return [phase1, phase2, beforeAll, afterAll, beforeMine, afterMine].join('|');
+    })()`);
+    const vrt = viewRoundTrip.split('|');
+    check(
+      '保存视图能完整还原全部筛选条件',
+      vrt[0] === 'true' && vrt[1] === 'true',
+      viewRoundTrip,
+    );
+
+    // 这条用例会把状态摆成「全字段非默认」，后面的用例默认从干净的默认态开始：
+    // 清掉视图与偏好、抹掉 hash 后重载，回到首屏默认状态
+    await cdp.evaluate("localStorage.removeItem('yuc_views_v1'); localStorage.removeItem('yuc_prefs_v1'); history.replaceState(null, '', location.pathname); true");
+    await cdp.send('Page.reload');
+    for (let i = 0; i < 80; i += 1) {
+      try { if (await cdp.evaluate('window.__FULL_DATA_READY === true')) break; } catch {}
+      await sleep(250);
+    }
+
     // 拼音首字母搜索
     const pyInfo = await cdp.evaluate(`(async () => {
       document.querySelectorAll('.tab')[0].click();
