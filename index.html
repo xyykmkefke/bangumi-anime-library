@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.39">
+<meta name="version" content="1.6.40">
 <style>
   :root {
     --bg: #0d0f14;
@@ -2518,7 +2518,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.39</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.40</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -7016,12 +7016,28 @@
   // 失败退避：10s → 30s → 90s → 5min，用尽后交给手动重试
   var SYNC_RETRY_DELAYS = [10000, 30000, 90000, 300000];
 
+  // 配置读取失败必须说出来。这里躺的是访问令牌：静默返回 {} 会让界面显示「未配置」，
+  // 用户以为同步功能把设置弄丢了，既不知道原文还在存储里，也不知道同步为什么停了。
+  // 与 loadMine 的 mineCorrupt、loadViews 的 viewsCorrupt 同一套做法：保留原件 + 明说原因。
+  var syncCfgCorrupt = false;
+
   function loadSyncCfg() {
     if (!canStore) return {};
+    var raw = '';
     try {
-      var parsed = JSON.parse(localStorage.getItem(GIST_KEY) || '{}');
-      return parsed && typeof parsed === 'object' ? parsed : {};
+      raw = localStorage.getItem(GIST_KEY) || '';
+      if (!raw) return {};
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        syncCfgCorrupt = true;
+        try { localStorage.setItem(GIST_KEY + '_broken', raw); } catch (e2) {}
+        return {};
+      }
+      return parsed;
     } catch (e) {
+      syncCfgCorrupt = true;
+      // 原件里有令牌：先另存一份备查，不删除也不覆盖——重新填写令牌会自然覆盖它
+      try { localStorage.setItem(GIST_KEY + '_broken', raw); } catch (e2) {}
       return {};
     }
   }
@@ -7037,6 +7053,9 @@
     if (!canStore) return false;
     try {
       localStorage.setItem(GIST_KEY, JSON.stringify(syncCfg));
+      // 这次写成功说明配置已经可用：撤掉「读取失败」的状态，否则用户重新填好令牌、
+      // 同步也跑通了，面板里还挂着上一轮的错误文案
+      syncCfgCorrupt = false;
       return true;
     } catch (e) {
       // 配置里有访问令牌。写不进磁盘时，用户以为「已连接」，刷新后令牌没了、
@@ -7105,7 +7124,10 @@
     syncCfg = cfg;
     $('gistToken').value = cfg.token || '';
     $('gistId').value = cfg.gistId || '';
-    if (cfg.lastSync) setSyncStatus('上次同步 ' + fmtTime(cfg.lastSync), 'ok');
+    // 读失败时不能只说「未配置」：那读起来像「你从来没设置过」，
+    // 而实际是设置还在、只是读不出来——两者要用户做的事完全不同
+    if (syncCfgCorrupt) setSyncStatus('同步配置读取失败（原件已备份），重新填写令牌即可恢复', 'err');
+    else if (cfg.lastSync) setSyncStatus('上次同步 ' + fmtTime(cfg.lastSync), 'ok');
     else setSyncStatus(cfg.token ? '尚未同步' : '未配置', '');
     $('syncModal').hidden = false;
     setTimeout(function () { $('gistToken').focus(); }, 0);
@@ -7362,7 +7384,7 @@
     syncCfg = cfg;
     if (!cfg.token) {
       if (!silent) {
-        setSyncStatus('请先填写访问令牌', 'err');
+        setSyncStatus(syncCfgCorrupt ? '同步配置读取失败（原件已备份），请重新填写令牌' : '请先填写访问令牌', 'err');
         openSync();
       }
       return Promise.resolve(false);

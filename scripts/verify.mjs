@@ -3523,6 +3523,33 @@ async function main() {
     })()`);
     check('云同步 Token 无效时给出提示', syncErr === 'true|Token 无效或已过期', syncErr);
 
+    // 同步配置损坏时不能只说「未配置」：那读起来像「你从没设置过」，
+    // 而实际是设置还在、只是读不出来——两者要用户做的事完全不同。
+    // 同时要求原件被另存一份、且不被静默覆盖。
+    await cdp.evaluate("localStorage.setItem('yuc_gist_v1', '{broken json'); localStorage.removeItem('yuc_gist_v1_broken'); true");
+    await cdp.send('Page.reload');
+    for (let i = 0; i < 80; i += 1) {
+      try { if (await cdp.evaluate('window.__FULL_DATA_READY === true')) break; } catch {}
+      await sleep(250);
+    }
+    const corruptSync = await cdp.evaluate(`(() => {
+      document.getElementById('syncBtn').click();
+      const status = document.getElementById('syncStatus').textContent;
+      const raw = localStorage.getItem('yuc_gist_v1');
+      const backup = localStorage.getItem('yuc_gist_v1_broken');
+      document.getElementById('syncMask').click();
+      localStorage.removeItem('yuc_gist_v1');
+      localStorage.removeItem('yuc_gist_v1_broken');
+      return [status, raw, backup].join('|');
+    })()`);
+    const corruptParts = corruptSync.split('|');
+    check(
+      '同步配置损坏时说明原因并保留原件',
+      /读取失败/.test(corruptParts[0] || '') &&
+        corruptParts[1] === '{broken json' && corruptParts[2] === '{broken json',
+      corruptSync,
+    );
+
     // 云同步：远端新增、远端状态更新、远端删除三类情况都要正确合并并回写
     const mockScript = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
       source: `(() => {

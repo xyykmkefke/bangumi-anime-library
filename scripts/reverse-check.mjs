@@ -537,6 +537,15 @@ const CASES = [
     before: `    year: String(META.endYear || now.getFullYear()),
     season: String(SEASON_OF_MONTH[now.getMonth() + 1] || 1),`,
   },
+  // ---- 第十三轮（2026-11-29）：同步配置损坏被当成「未配置」 ----
+  {
+    name: '同步配置损坏时说明原因并保留原件',
+    after: `    if (syncCfgCorrupt) setSyncStatus('同步配置读取失败（原件已备份），重新填写令牌即可恢复', 'err');
+    else if (cfg.lastSync) setSyncStatus('上次同步 ' + fmtTime(cfg.lastSync), 'ok');
+    else setSyncStatus(cfg.token ? '尚未同步' : '未配置', '');`,
+    before: `    if (cfg.lastSync) setSyncStatus('上次同步 ' + fmtTime(cfg.lastSync), 'ok');
+    else setSyncStatus(cfg.token ? '尚未同步' : '未配置', '');`,
+  },
 ];
 
 function run(cmd, args, opts = {}) {
