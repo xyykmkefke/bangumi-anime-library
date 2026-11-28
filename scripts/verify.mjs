@@ -1233,6 +1233,49 @@ async function main() {
       nowSeasonInfo,
     );
 
+    // 默认季度必须与「本季」同一个口径：把时钟拨到数据之后（2027-01-05，数据停在 2026），
+    // 首屏应落在最新有数据的 2026 年 10 月，而不是去年同一个月份的 2026 年 1 月
+    const clockStub = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+        const RealDate = Date;
+        const FIXED = new RealDate('2027-01-05T10:00:00Z').getTime();
+        class FakeDate extends RealDate {
+          constructor(...args) { if (args.length === 0) super(FIXED); else super(...args); }
+          static now() { return FIXED; }
+        }
+        window.Date = FakeDate;
+      })();`,
+    });
+    await cdp.evaluate("localStorage.removeItem('yuc_prefs_v1'); history.replaceState(null, '', location.pathname); true");
+    await cdp.send('Page.reload');
+    let bootQuarter = '';
+    for (let i = 0; i < 80; i += 1) {
+      try {
+        bootQuarter = await cdp.evaluate(`(() => {
+          if (!window.__FULL_DATA_READY) return '';
+          const y = document.querySelector('#years .pill.active');
+          const s = document.querySelector('#seasons .pill.active');
+          const meta = window.ANIME_META || {};
+          return [new Date().getFullYear(), meta.endYear, y ? y.dataset.year : '', s ? s.dataset.season : ''].join('|');
+        })()`);
+        if (bootQuarter) break;
+      } catch {}
+      await sleep(250);
+    }
+    await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: clockStub.result.identifier });
+    await cdp.evaluate("localStorage.removeItem('yuc_prefs_v1'); true");
+    await cdp.send('Page.reload');
+    for (let i = 0; i < 80; i += 1) {
+      try { if (await cdp.evaluate('window.__FULL_DATA_READY === true')) break; } catch {}
+      await sleep(250);
+    }
+    const bootParts = bootQuarter.split('|');
+    check(
+      '数据未覆盖当前季度时，默认视图落在最新季度',
+      bootParts[0] === '2027' && bootParts[2] === String(bootParts[1]) && bootParts[3] === '10',
+      bootQuarter,
+    );
+
     // 封面加载态与失败兜底
     const loadFlags = await cdp.evaluate(`(() => {
       const covers = [...document.querySelectorAll('.cover')].filter((c) => c.querySelector('img'));

@@ -529,6 +529,14 @@ const CASES = [
     after: `      var t = compactToken(token);`,
     before: `      var t = compactText(token);`,
   },
+  // ---- 第十二轮（2026-11-29）：默认季度与「本季」两份实现 ----
+  {
+    name: '默认视图落在最新季度',
+    after: `    year: bootPeriod.y,
+    season: bootPeriod.s,`,
+    before: `    year: String(META.endYear || now.getFullYear()),
+    season: String(SEASON_OF_MONTH[now.getMonth() + 1] || 1),`,
+  },
 ];
 
 function run(cmd, args, opts = {}) {

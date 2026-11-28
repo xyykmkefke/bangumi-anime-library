@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.38">
+<meta name="version" content="1.6.39">
 <style>
   :root {
     --bg: #0d0f14;
@@ -2518,7 +2518,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.38</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.39</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -2736,10 +2736,14 @@
   GENRES.forEach(function (g) { GENRE_LABEL[g.id] = g.label; });
 
   var now = new Date();
+  // 默认季度与「本季」按钮共用 currentPeriod()：数据没覆盖到当前季度时（例如数据停在
+  // 去年 10 月而今天是次年 1 月），落在最新有数据的季度，而不是去年同一个月份的空季度。
+  // 此前这里单独按月份取值，于是首屏显示 2026年1月、点「本季」却跳到 2026年10月。
+  var bootPeriod = currentPeriod();
   var state = {
     tab: 'all',
-    year: String(META.endYear || now.getFullYear()),
-    season: String(SEASON_OF_MONTH[now.getMonth() + 1] || 1),
+    year: bootPeriod.y,
+    season: bootPeriod.s,
     platform: 'all',
     region: 'all',
     genre: 'all',
