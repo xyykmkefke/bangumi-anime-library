@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.46">
+<meta name="version" content="1.6.47">
 <style>
   :root {
     --bg: #0d0f14;
@@ -2518,7 +2518,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.46</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.47</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -3118,7 +3118,12 @@
       return;
     }
     var d = new Date(at);
-    el.textContent = '上次备份 ' + (d.getMonth() + 1) + '/' + d.getDate();
+    // 跨年时必须带上年份：只写「12/30」时，用户读成「去年 12 月 30 日」还是
+    // 「上周」完全凭猜测——而这条提示存在的唯一意义就是让他判断该不该再导一次。
+    // 备份时间越久，误读的代价越大（浏览器清理时没有第二份）。
+    var sameYear = d.getFullYear() === new Date().getFullYear();
+    el.textContent = '上次备份 ' + (sameYear ? '' : d.getFullYear() + '/') +
+      (d.getMonth() + 1) + '/' + d.getDate();
     el.title = '上次导出备份：' + d.toLocaleString('zh-CN');
   }
 

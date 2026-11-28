@@ -6339,6 +6339,29 @@ async function main() {
       bulkTomb,
     );
 
+    // 「上次备份 12/30」跨年必须带年份：提示存在的意义就是让用户判断该不该再导出，
+    // 只写月日时两年前的备份会被读成上周
+    await cdp.evaluate(`(function(){
+      var item = (window.ANIME_DATA || [])[0] || {};
+      var map = {};
+      map[String(item.i)] = { s: 'want', t: 1700000000000, ep: 0, u: 1700000000000 };
+      localStorage.setItem('yuc_my_anime_v1', JSON.stringify(map));
+      localStorage.setItem('yuc_deleted_v1', '{}');
+      localStorage.setItem('yuc_dirty_v1', '0');
+      localStorage.setItem('yuc_backup_v1', String(new Date(2024, 11, 30, 10, 0, 0).getTime()));
+      return true;
+    })()`);
+    await cdp.send('Page.reload');
+    for (let i = 0; i < 80; i += 1) {
+      try { if (await cdp.evaluate('window.__FULL_DATA_READY === true')) break; } catch {}
+      await sleep(250);
+    }
+    const backupHint = await cdp.evaluate(`(() => {
+      const el = document.getElementById('backupHint');
+      return [el.hidden ? 'hidden' : 'shown', el.textContent.trim()].join('|');
+    })()`);
+    check('跨年备份提示带年份', backupHint === 'shown|上次备份 2024/12/30', backupHint);
+
     // 清空测试数据，避免污染用户清单
     await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_prefs_v1'); localStorage.removeItem('yuc_backup_v1'); localStorage.removeItem('yuc_continue_sort_v1'); localStorage.removeItem('yuc_dirty_v1'); localStorage.removeItem('yuc_deleted_v1'); localStorage.removeItem('yuc_gist_v1'); localStorage.removeItem('yuc_backup_warn_v1'); localStorage.removeItem('yuc_views_v1');");
   } finally {

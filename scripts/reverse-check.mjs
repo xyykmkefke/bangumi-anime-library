@@ -598,6 +598,14 @@ const CASES = [
     after: `    if (bulkSel[id]) delete bulkSel[id];`,
     before: `    /* 缺陷态：移出后仍留在批量选择里 */`,
   },
+  // ---- 第二十轮（2026-11-29）：备份提示只写月日，跨年时读成上周 ----
+  {
+    name: '跨年备份提示带年份',
+    after: `    var sameYear = d.getFullYear() === new Date().getFullYear();
+    el.textContent = '上次备份 ' + (sameYear ? '' : d.getFullYear() + '/') +
+      (d.getMonth() + 1) + '/' + d.getDate();`,
+    before: `    el.textContent = '上次备份 ' + (d.getMonth() + 1) + '/' + d.getDate();`,
+  },
 ];
 
 function run(cmd, args, opts = {}) {
