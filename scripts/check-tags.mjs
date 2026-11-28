@@ -59,7 +59,11 @@ if (remoteRaw !== null) {
     remote = new Map();
     for (const ref of refs) {
       const name = ref.ref.replace(/^refs\/tags\//, '');
-      let peeled = ref.object.sha;
+      // 只有 annotated tag 才有「peeled 提交」；轻量标签直接指向提交，peeled 必须留空。
+      // 这里原来无条件 `let peeled = ref.object.sha`，于是轻量标签被推断成 annotated，
+      // 与本地 `commit` 类型对不上，报出「本地 commit ≠ 远端 tag」的假不一致
+      // （v1.6.29 是远端唯一的轻量标签，一直被误报，`--strict` 会因此以 1 退出）。
+      let peeled = null;
       if (ref.object.type === 'tag') {
         peeled = ghJson([`repos/${REPO}/git/tags/${ref.object.sha}`]).object.sha;
       }
