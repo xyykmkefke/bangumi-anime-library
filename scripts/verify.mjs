@@ -6097,6 +6097,39 @@ async function main() {
       viewsGuardOut.preserved === true && viewsGuardOut.backedUp === true &&
       viewsGuardOut.saidSaved === false, JSON.stringify(viewsGuardOut));
 
+    // 加载期的「进度追平→看完」校正不能越权：不碰用户显式标记的「弃番」，
+    // 也不把 u（最后更新时间）刷成加载时刻——加载不是用户改动
+    await cdp.evaluate(`(function(){
+      var d = (window.ANIME_DATA || []).filter(function (x) { return (Number(x.e) || 0) > 0; }).slice(0, 3);
+      var map = {};
+      d.forEach(function (x, i) {
+        map[String(x.i)] = { s: ['doing', 'drop', 'want'][i], t: 1000 + i * 1000, ep: Number(x.e), u: 1000 + i * 1000 };
+      });
+      localStorage.setItem('yuc_my_anime_v1', JSON.stringify(map));
+      localStorage.setItem('yuc_deleted_v1', '{}');
+      localStorage.setItem('yuc_dirty_v1', '0');
+      return true;
+    })()`);
+    await cdp.send('Page.reload');
+    for (let i = 0; i < 80; i += 1) {
+      try { if (await cdp.evaluate('window.__FULL_DATA_READY === true')) break; } catch {}
+      await sleep(250);
+    }
+    await sleep(600);
+    const epFix = await cdp.evaluate(`(() => {
+      const map = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}');
+      const rows = Object.keys(map).sort((a, b) => map[a].u - map[b].u).map((id) => {
+        const e = map[id];
+        return [e.s, e.u].join(':');
+      });
+      return rows.join('|');
+    })()`);
+    check(
+      '重新加载不改写弃番与最后更新时间',
+      epFix === 'done:1000|drop:2000|done:3000',
+      epFix,
+    );
+
     // 清空测试数据，避免污染用户清单
     await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_prefs_v1'); localStorage.removeItem('yuc_backup_v1'); localStorage.removeItem('yuc_continue_sort_v1'); localStorage.removeItem('yuc_dirty_v1'); localStorage.removeItem('yuc_deleted_v1'); localStorage.removeItem('yuc_gist_v1'); localStorage.removeItem('yuc_backup_warn_v1'); localStorage.removeItem('yuc_views_v1');");
   } finally {

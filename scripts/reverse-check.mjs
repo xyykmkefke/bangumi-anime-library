@@ -557,6 +557,19 @@ const CASES = [
     var year = now.getFullYear();
     var season = String(SEASON_OF_MONTH[now.getMonth() + 1] || 1);`,
   },
+  // ---- 第十六轮（2026-11-29）：加载期校正覆盖「弃番」并刷新更新时间 ----
+  {
+    name: '重新加载不改写弃番与最后更新时间',
+    after: `      if (tot > 0 && (Number(ent.ep) || 0) >= tot && ent.s !== 'done' && ent.s !== 'drop') {
+        ent.s = 'done';
+        epFixed += 1;
+      }`,
+    before: `      if (tot > 0 && (Number(ent.ep) || 0) >= tot && ent.s !== 'done') {
+        ent.s = 'done';
+        ent.u = Date.now();
+        epFixed += 1;
+      }`,
+  },
 ];
 
 function run(cmd, args, opts = {}) {

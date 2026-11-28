@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.42">
+<meta name="version" content="1.6.43">
 <style>
   :root {
     --bg: #0d0f14;
@@ -2518,7 +2518,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.42</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.43</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -7679,16 +7679,21 @@
     adoptData();
     fillFilterOptions();
     // 全库到达后校正进度状态：合并时若还只有首屏数据，旧番取不到总话数，
-    // 「已追平」无法判定为看完；这里统一补一次，避免同一份数据因合并时机不同而状态不一致
+    // 「已追平」无法判定为看完；这里统一补一次，避免同一份数据因合并时机不同而状态不一致。
+    //
+    // 两处必须留手：
+    // ① 不碰「弃番」——那是用户的显式选择。原先这里只看「进度追平」，于是用户把一部
+    //    看完的番标成弃番后，刷新一次就被改回「看完」，再标再刷新又变回来，永远存不住。
+    // ② 不改 u（最后更新时间）——加载不是用户改动。原先每校正一次就把 u 刷成当前时刻，
+    //    让本地在这次同步里假装「刚更新过」，可能压掉另一台设备上真正的改动。
     var epFixed = 0;
     Object.keys(myMap).forEach(function (mid) {
       var ent = myMap[mid];
       var it = byId.get(mid);
       if (!ent || !it) return;
       var tot = Number(it.e) || 0;
-      if (tot > 0 && (Number(ent.ep) || 0) >= tot && ent.s !== 'done') {
+      if (tot > 0 && (Number(ent.ep) || 0) >= tot && ent.s !== 'done' && ent.s !== 'drop') {
         ent.s = 'done';
-        ent.u = Date.now();
         epFixed += 1;
       }
     });
