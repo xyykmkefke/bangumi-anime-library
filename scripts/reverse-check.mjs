@@ -576,6 +576,22 @@ const CASES = [
     after: `      if (total > 0 && ep >= total && status !== 'drop') status = 'done';`,
     before: `      if (total > 0 && ep >= total) status = 'done';`,
   },
+  // ---- 第十八轮（2026-11-29）：超界进度只在两处收拢，加载与合并都漏了 ----
+  {
+    name: '加载时把超界进度收拢到总话数',
+    after: `      var ep = Number(ent.ep) || 0;
+      if (tot > 0 && ep > tot) {
+        ent.ep = tot;
+        ep = tot;
+        epFixed += 1;
+      }`,
+    before: `      var ep = Number(ent.ep) || 0;`,
+  },
+  {
+    name: '同步合并不接受超界进度',
+    after: `      if (total > 0 && ep > total) ep = total;`,
+    before: `      /* 缺陷态：合并处不设上限 */`,
+  },
 ];
 
 function run(cmd, args, opts = {}) {

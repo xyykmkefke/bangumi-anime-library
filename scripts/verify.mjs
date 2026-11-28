@@ -3667,6 +3667,69 @@ async function main() {
     await cdp.evaluate("localStorage.removeItem('yuc_gist_v1'); localStorage.removeItem('yuc_my_anime_v1'); true");
     check('同步合并不改写弃番', dropSync === 'drop', dropSync);
 
+    // 合并也不能接受超界进度：旧客户端推上来的 9999 会被 max() 一路保留、再推回云端
+    const epMock = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+        const real = window.fetch.bind(window);
+        window.fetch = function (url, opts) {
+          if (String(url).indexOf('api.github.com') < 0) return real.apply(this, arguments);
+          const method = (opts && opts.method) || 'GET';
+          const item = (window.ANIME_DATA || []).find((x) => { const n = Number(x.e) || 0; return n > 1 && n < 50; }) || {};
+          window.__epMergeId = String(item.i);
+          window.__epMergeTotal = Number(item.e) || 0;
+          const headers = { 'Content-Type': 'application/json' };
+          if (method === 'GET') {
+            return Promise.resolve(new Response(JSON.stringify({
+              id: 'gist-ep',
+              updated_at: 'T2',
+              files: { 'yuc-anime-list.json': { content: JSON.stringify({
+                app: 'yuc-anime-list', version: 3, updatedAt: new Date().toISOString(),
+                items: [{ id: Number(item.i), status: 'doing', addedAt: 1, ep: (Number(item.e) || 1) + 9999, updatedAt: Date.now() }],
+                deleted: {},
+              }) } },
+            }), { status: 200, headers }));
+          }
+          return Promise.resolve(new Response(JSON.stringify({ id: 'gist-ep', updated_at: 'T3' }), { status: 200, headers }));
+        };
+      })();`,
+    });
+    await cdp.evaluate(`(function(){
+      var item = (window.ANIME_DATA || []).find(function (x) { var n = Number(x.e) || 0; return n > 1 && n < 50; }) || {};
+      var map = {};
+      map[String(item.i)] = { s: 'doing', t: 1, ep: 1, u: 1 };
+      localStorage.setItem('yuc_my_anime_v1', JSON.stringify(map));
+      localStorage.setItem('yuc_deleted_v1', '{}');
+      localStorage.setItem('yuc_gist_v1', JSON.stringify({ token: 'ghp_mock', gistId: 'gist-ep', lastSync: 0 }));
+      return true;
+    })()`);
+    await cdp.send('Page.reload');
+    for (let i = 0; i < 80; i += 1) {
+      try { if (await cdp.evaluate('window.__FULL_DATA_READY === true')) break; } catch {}
+      await sleep(250);
+    }
+    let epMerged = '';
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        epMerged = await cdp.evaluate(`(() => {
+          const id = window.__epMergeId;
+          if (!id) return '';
+          const map = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}');
+          const e = map[id];
+          return e ? [String(e.ep), String(window.__epMergeTotal)].join('|') : '';
+        })()`);
+        if (epMerged) break;
+      } catch {}
+      await sleep(250);
+    }
+    await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: epMock.result.identifier });
+    await cdp.evaluate("localStorage.removeItem('yuc_gist_v1'); localStorage.removeItem('yuc_my_anime_v1'); true");
+    const epMergedParts = epMerged.split('|');
+    check(
+      '同步合并不接受超界进度',
+      epMergedParts[0] === epMergedParts[1] && epMergedParts[1] !== '0',
+      epMerged,
+    );
+
     // 云同步：远端新增、远端状态更新、远端删除三类情况都要正确合并并回写
     const mockScript = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
       source: `(() => {
@@ -4895,7 +4958,9 @@ async function main() {
     await cdp.evaluate(`(() => {
       const DATA = window.__searchProbe.data();
       localStorage.setItem('yuc_my_anime_v1', JSON.stringify({
-        [String(DATA[5].i)]: { s: 'done', t: 1700000000000, ep: 12, u: 1700000001000 }
+        // 进度取该条目的总话数：写死 12 在总话数更少的条目上是「不可能的值」，
+        // 加载期收拢（v1.6.45）之后会被改成总话数，与本用例要验的「撤销还原」无关
+        [String(DATA[5].i)]: { s: 'done', t: 1700000000000, ep: Number(DATA[5].e) || 12, u: 1700000001000 }
       }));
     })()`).catch(() => {});
     await cdp.send('Page.reload');
@@ -4927,7 +4992,9 @@ async function main() {
       return {
         beforeText, hasUndo, textAfterRemove,
         textAfterUndo: toggle.textContent,
-        exact: !!back && back.s === 'done' && back.ep === 12 && back.t === 1700000000000
+        exact: !!back && back.s === 'done' &&
+          back.ep === (Number((window.__searchProbe.data()[5] || {}).e) || 12) &&
+          back.t === 1700000000000
       };
     })()`).catch((e) => ({ err: e.message }));
     check('详情页「移出」有撤销，撤销后按钮与记录同时回滚',
@@ -6186,6 +6253,37 @@ async function main() {
       '重新加载不改写弃番与最后更新时间',
       epFix === 'done:1000|drop:2000|done:3000',
       epFix,
+    );
+
+    // 超界进度（旧版本推上来的 9999）在加载时要收拢到总话数，否则卡片显示「9999 / 12 话」
+    // 且「＋」永远禁用；收拢属于修复不可能的值，同样不该改 u
+    await cdp.evaluate(`(function(){
+      var item = (window.ANIME_DATA || []).find(function (x) { var n = Number(x.e) || 0; return n > 1 && n < 50; }) || {};
+      var map = {};
+      map[String(item.i)] = { s: 'doing', t: 1, ep: (Number(item.e) || 1) + 9999, u: 1000 };
+      localStorage.setItem('yuc_my_anime_v1', JSON.stringify(map));
+      localStorage.setItem('yuc_deleted_v1', '{}');
+      localStorage.setItem('yuc_dirty_v1', '0');
+      return true;
+    })()`);
+    await cdp.send('Page.reload');
+    for (let i = 0; i < 80; i += 1) {
+      try { if (await cdp.evaluate('window.__FULL_DATA_READY === true')) break; } catch {}
+      await sleep(250);
+    }
+    await sleep(600);
+    const epLoadClamp = await cdp.evaluate(`(() => {
+      const map = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}');
+      const id = Object.keys(map)[0];
+      const e = map[id] || {};
+      const item = (window.ANIME_DATA || []).find((x) => String(x.i) === id) || {};
+      return [String(e.ep), String(Number(item.e) || 0), String(e.u), String(e.s)].join('|');
+    })()`);
+    const epParts = epLoadClamp.split('|');
+    check(
+      '加载时把超界进度收拢到总话数',
+      epParts[0] === epParts[1] && epParts[1] !== '0' && epParts[2] === '1000' && epParts[3] === 'done',
+      epLoadClamp,
     );
 
     // 清空测试数据，避免污染用户清单

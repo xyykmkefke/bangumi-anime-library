@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.44">
+<meta name="version" content="1.6.45">
 <style>
   :root {
     --bg: #0d0f14;
@@ -2518,7 +2518,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.44</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.45</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -7367,6 +7367,9 @@
       var newer = r.u > lU ? r : l;
       var ep = Math.max(Number(l.ep) || 0, r.ep);
       var total = Number((byId.get(id) || {}).e) || 0;
+      // 超界进度在合并处也收拢：上限原先只在 setEp 与导入生效，旧客户端推上来的 9999
+      // 会被 max() 一路保留并再推回云端。总话数未知（只有首屏数据）时不猜，留到全库到达。
+      if (total > 0 && ep > total) ep = total;
       var status = newer.s;
       // 「进度追平 ⇒ 看完」只用于解释双方都没表态的推导态；「弃番」是用户的显式选择，
       // 与加载期校正（applyFullData）同一条留手：合并一次就把弃番改回看完，
@@ -7695,7 +7698,17 @@
       var it = byId.get(mid);
       if (!ent || !it) return;
       var tot = Number(it.e) || 0;
-      if (tot > 0 && (Number(ent.ep) || 0) >= tot && ent.s !== 'done' && ent.s !== 'drop') {
+      // ③ 进度超出总话数时收拢到上限。上限此前只在 setEp 与导入两处生效，
+      //    从旧版本同步下来（或有手改过的 Gist）的 9999 会一直挂在卡片上显示「9999 / 12 话」，
+      //    而且「＋」因为 ep >= total 永远禁用，用户只能靠手输才能改回来。
+      //    这是修复不可能的值，不是替用户改主意——所以同样不动 u。
+      var ep = Number(ent.ep) || 0;
+      if (tot > 0 && ep > tot) {
+        ent.ep = tot;
+        ep = tot;
+        epFixed += 1;
+      }
+      if (tot > 0 && ep >= tot && ent.s !== 'done' && ent.s !== 'drop') {
         ent.s = 'done';
         epFixed += 1;
       }
