@@ -6286,6 +6286,59 @@ async function main() {
       epLoadClamp,
     );
 
+    // 批量选择期间把某条移出，再点「批量标记」：不能把它重新建出来。
+    // 否则同一条既在清单里又在墓碑里，下一次同步会按墓碑删掉，
+    // 用户看到的是「刚标记完，它自己消失了」。
+    await cdp.evaluate(`(function(){
+      var d = (window.ANIME_DATA || []).slice(0, 2);
+      var map = {};
+      d.forEach(function (x) { map[String(x.i)] = { s: 'doing', t: 1700000000000, ep: 1, u: 1700000001000 }; });
+      localStorage.setItem('yuc_my_anime_v1', JSON.stringify(map));
+      localStorage.setItem('yuc_deleted_v1', '{}');
+      localStorage.setItem('yuc_dirty_v1', '0');
+      return true;
+    })()`);
+    await cdp.send('Page.reload');
+    for (let i = 0; i < 80; i += 1) {
+      try { if (await cdp.evaluate('window.__FULL_DATA_READY === true')) break; } catch {}
+      await sleep(250);
+    }
+    const bulkTomb = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      document.querySelectorAll('.tab')[1].click();
+      await wait(300);
+      document.getElementById('bulkBtn').click();
+      await wait(300);
+      [...document.querySelectorAll('#grid .card .selbox')].forEach((b) => b.click());
+      await wait(300);
+      const selected = document.querySelectorAll('#grid .card.selected').length;
+      const card = document.querySelector('#grid .card');
+      const id = card.dataset.id;
+      const tog = card.querySelector('[data-act="toggle"]');
+      if (!tog) return JSON.stringify({ err: 'no-toggle' });
+      tog.click();
+      await wait(400);
+      const bulk = document.querySelector('[data-bulk="doing"]');
+      if (!bulk) return JSON.stringify({ err: 'no-bulk' });
+      bulk.click();
+      await wait(500);
+      const map = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}');
+      const del = JSON.parse(localStorage.getItem('yuc_deleted_v1') || '{}');
+      const overlap = Object.keys(map).filter((k) => del[k]);
+      return JSON.stringify({
+        selected,
+        removedAbsent: !map[id] && !!del[id],
+        overlap: overlap.length,
+      });
+    })()`);
+    let bulkState = {};
+    try { bulkState = JSON.parse(bulkTomb); } catch {}
+    check(
+      '批量标记不会复活已移出的条目',
+      bulkState.selected === 2 && bulkState.removedAbsent === true && bulkState.overlap === 0,
+      bulkTomb,
+    );
+
     // 清空测试数据，避免污染用户清单
     await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_prefs_v1'); localStorage.removeItem('yuc_backup_v1'); localStorage.removeItem('yuc_continue_sort_v1'); localStorage.removeItem('yuc_dirty_v1'); localStorage.removeItem('yuc_deleted_v1'); localStorage.removeItem('yuc_gist_v1'); localStorage.removeItem('yuc_backup_warn_v1'); localStorage.removeItem('yuc_views_v1');");
   } finally {

@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.45">
+<meta name="version" content="1.6.46">
 <style>
   :root {
     --bg: #0d0f14;
@@ -2518,7 +2518,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.45</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.46</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -2920,6 +2920,10 @@
     var cur = myMap[id];
     var floor = Math.max(Date.now(), (cur && (Number(cur.u) || Number(cur.t) || 0)) || 0);
     myDeleted[id] = floor + 1;
+    // 批量选择里也要去掉它：否则「选中 → 移出 → 批量标记」会把这条重新建出来，
+    // 而墓碑还留着，于是同一条既在清单里又在「我删过」里。下一次同步按墓碑把它删掉，
+    // 用户看到的是「刚加回来又自己消失」。
+    if (bulkSel[id]) delete bulkSel[id];
     persistDeleted();
   }
 
@@ -4475,7 +4479,10 @@
       });
     } else {
       ids.forEach(function (id) {
+        // 建记录的同时清墓碑：清单里有它、墓碑里也有它，是一条自相矛盾的状态，
+        // 下一次同步会按墓碑把它删掉（界面上表现为「刚标记完自己消失」）
         if (!myMap[id]) myMap[id] = newEntry('want');
+        clearDeleted(id);
         myMap[id].s = kind;
         myMap[id].u = Date.now();
       });

@@ -592,6 +592,12 @@ const CASES = [
     after: `      if (total > 0 && ep > total) ep = total;`,
     before: `      /* 缺陷态：合并处不设上限 */`,
   },
+  // ---- 第十九轮（2026-11-29）：移出后仍在批量选择里，被「批量标记」复活 ----
+  {
+    name: '批量标记不会复活已移出的条目',
+    after: `    if (bulkSel[id]) delete bulkSel[id];`,
+    before: `    /* 缺陷态：移出后仍留在批量选择里 */`,
+  },
 ];
 
 function run(cmd, args, opts = {}) {
