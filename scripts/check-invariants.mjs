@@ -1,0 +1,356 @@
+// 状态不变量检查：用固定种子的随机交互序列驱动真实页面，每 10 步核对一次状态不变量。
+//
+// 为什么单独成一个脚本：最近几轮（v1.6.43 / v1.6.45 / v1.6.46）的缺陷都不是单个功能坏了，
+// 而是「两个机制交叉后产生了第三种状态」——清单与墓碑同时存在、超界进度从没设防的入口进来、
+// 移出的条目被批量操作复活。这类缺陷用「点这里应该发生什么」的用例很难覆盖，用不变量最好抓：
+// 不管经过哪些操作，某些关系必须成立。
+//
+// 用法：npm run invariants [-- --seeds=7,42,1234 --steps=60]
+// 退出码：0 全部通过；1 有不变量被破坏或出现 JS 异常
+
+import http from 'node:http';
+import { readFile, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import path from 'node:path';
+import os from 'node:os';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const PORT = 8810;
+const CDP_PORT = 9356;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json',
+  '.css': 'text/css; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+};
+
+const BROWSER = [
+  process.env.CHROME_PATH,
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+].filter(Boolean).find((p) => existsSync(p));
+
+const argOf = (name, fallback) => {
+  const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
+  return hit ? hit.slice(name.length + 3) : fallback;
+};
+const SEEDS = argOf('seeds', '7,42,1234').split(',').map((n) => Number(n.trim())).filter(Number.isFinite);
+const STEPS = Number(argOf('steps', '60'));
+
+function startServer() {
+  const server = http.createServer(async (req, res) => {
+    try {
+      let pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+      if (pathname === '/') pathname = '/index.html';
+      const file = path.join(ROOT, pathname);
+      const rel = path.relative(ROOT, file);
+      if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('forbidden');
+      const data = await readFile(file);
+      res.writeHead(200, {
+        'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+        'Cache-Control': 'no-store',
+      });
+      res.end(data);
+    } catch {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+    }
+  });
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(PORT, '127.0.0.1', () => resolve(server));
+  });
+}
+
+async function getDebugPage() {
+  for (let i = 0; i < 60; i += 1) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${CDP_PORT}/json`);
+      const pages = await res.json();
+      const page = pages.find((t) => t.type === 'page');
+      if (page && page.webSocketDebuggerUrl) return page;
+    } catch {}
+    await sleep(250);
+  }
+  throw new Error('无法连接浏览器调试端口');
+}
+
+function createCdp(ws) {
+  let seq = 0;
+  const pending = new Map();
+  const events = [];
+  ws.onmessage = (event) => {
+    const msg = JSON.parse(event.data);
+    if (msg.id && pending.has(msg.id)) {
+      const entry = pending.get(msg.id);
+      pending.delete(msg.id);
+      clearTimeout(entry.timer);
+      entry.resolve(msg);
+    } else if (msg.method) {
+      events.push(msg);
+    }
+  };
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = ++seq;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`CDP ${method} 超时`));
+      }, 30000);
+      pending.set(id, { resolve, reject, timer });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  const evaluate = async (expression) => {
+    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (r.result && r.result.exceptionDetails) {
+      throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 200));
+    }
+    return r.result && r.result.result ? r.result.result.value : undefined;
+  };
+  return { send, evaluate, events };
+}
+
+async function waitReady(cdp, tries = 120) {
+  for (let i = 0; i < tries; i += 1) {
+    try {
+      if (await cdp.evaluate('window.__FULL_DATA_READY === true')) return true;
+    } catch {}
+    await sleep(250);
+  }
+  return false;
+}
+
+// 页面内执行：固定 LCG 种子保证可复现；每 10 步核对一次不变量
+const RUN = (seed, steps) => `
+(async function () {
+  let s = ${seed};
+  const rnd = () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; };
+  const pick = (a) => a[Math.floor(rnd() * a.length)];
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const log = [];
+  const problems = [];
+
+  const invariants = (tag) => {
+    const map = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}');
+    const del = JSON.parse(localStorage.getItem('yuc_deleted_v1') || '{}');
+    // ① 清单与墓碑不可同时存在（v1.6.46 的缺陷态）
+    const overlap = Object.keys(map).filter((k) => del[k]);
+    if (overlap.length) problems.push(tag + ' overlap=' + overlap.slice(0, 3).join(','));
+    // ② 状态值只能是四种之一
+    const badStatus = Object.keys(map).filter((k) => ['want','doing','done','drop'].indexOf(map[k].s) < 0);
+    if (badStatus.length) problems.push(tag + ' badStatus=' + badStatus.slice(0, 3).join(','));
+    // ③ 时间戳必须是有限数字（NaN 会让排序与合并一起乱）
+    const badTs = Object.keys(map).filter((k) => !isFinite(map[k].t) || !isFinite(map[k].u));
+    if (badTs.length) problems.push(tag + ' badTs=' + badTs.slice(0, 3).join(','));
+    // ④ 进度不能为负，也不能在总话数已知时超出（v1.6.45 的缺陷态）
+    const byId = new Map((window.ANIME_DATA || []).map((x) => [String(x.i), x]));
+    const badEp = Object.keys(map).filter((k) => {
+      const e = map[k];
+      const tot = Number((byId.get(k) || {}).e) || 0;
+      const ep = Number(e.ep);
+      return !isFinite(ep) || ep < 0 || (tot > 0 && ep > tot);
+    });
+    if (badEp.length) problems.push(tag + ' badEp=' + badEp.slice(0, 3).join(','));
+    // ⑤ 平铺视图里一张卡都没有时，空态必须可见（否则是白屏）。
+    //    看板/日历/分组有各自的容器（日历是 .cal-item，看板是分列），
+    //    它们的空态由容器自己表达，不能按 .card 数量判定——否则全是误报。
+    const gridEl = document.getElementById('grid');
+    const flat = !/cal|board|timeline/.test(gridEl.className || '');
+    const cards = gridEl.querySelectorAll('.card').length;
+    const empty = document.getElementById('empty');
+    if (flat && cards === 0 && empty.hidden) problems.push(tag + ' 0 cards but empty hidden');
+  };
+
+  const actions = [
+    () => { document.querySelectorAll('.tab')[Math.floor(rnd() * 2)].click(); return 'tab'; },
+    () => {
+      const ys = [...document.querySelectorAll('#years .pill')];
+      if (!ys.length) return 'no-year';
+      pick(ys).click();
+      return 'year';
+    },
+    () => {
+      const ss = [...document.querySelectorAll('#seasons .pill')];
+      if (!ss.length) return 'no-season';
+      pick(ss).click();
+      return 'season';
+    },
+    () => {
+      const st = [...document.querySelectorAll('#statusRow [data-status]')];
+      if (!st.length) return 'no-status';
+      pick(st).click();
+      return 'statusFilter';
+    },
+    () => {
+      const sel = document.getElementById('viewSelect');
+      const opts = [...sel.options].filter((o) => !o.disabled).map((o) => o.value);
+      if (!opts.length) return 'no-view';
+      sel.value = pick(opts);
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return 'view:' + sel.value;
+    },
+    () => {
+      const b = document.getElementById('bulkBtn');
+      if (!b) return 'no-bulk';
+      b.click();
+      return 'bulkToggle';
+    },
+    () => {
+      const cards = [...document.querySelectorAll('#grid .card')];
+      if (!cards.length) return 'no-cards';
+      const t = pick(cards).querySelector('[data-act="toggle"]');
+      if (!t) return 'no-toggle';
+      t.click();
+      return 'toggleMine';
+    },
+    () => {
+      const btns = [...document.querySelectorAll('#grid .card [data-act="epplus"], #grid .card [data-act="epminus"]')];
+      if (!btns.length) return 'no-ep';
+      pick(btns).click();
+      return 'epButton';
+    },
+    () => {
+      const bar = document.getElementById('bulkBar');
+      if (!bar || bar.hidden) return 'no-bulkbar';
+      const btn = bar.querySelector('[data-bulk="doing"]');
+      if (!btn) return 'no-bulk-apply';
+      btn.click();
+      return 'bulkApply';
+    },
+    () => {
+      const links = [...document.querySelectorAll('#grid .card-link')];
+      if (!links.length) return 'no-links';
+      pick(links).click();
+      return 'openDetail';
+    },
+    () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      return 'escape';
+    },
+    () => {
+      const input = document.getElementById('search');
+      input.value = pick(['', 'fate', '第2季', '的', '-剧场版', '2026']);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return 'search:' + input.value;
+    },
+    () => {
+      const box = document.getElementById('loadMore');
+      const b = document.getElementById('loadMoreBtn');
+      if (!b || !box || box.hidden) return 'no-more';
+      b.click();
+      return 'loadMore';
+    }
+  ];
+
+  for (let i = 0; i < ${steps}; i += 1) {
+    const act = actions[Math.floor(rnd() * actions.length)];
+    let name = 'err';
+    try { name = act() || 'ok'; } catch (e) { problems.push('action threw: ' + e.message); }
+    log.push(i + ':' + name);
+    if (log.length > 6) log.shift();
+    await wait(120);
+    if (i % 10 === 9) invariants('step' + (i + 1));
+  }
+  invariants('final');
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  return JSON.stringify({ problems: problems.slice(0, 8), last: log });
+})()
+`;
+
+async function main() {
+  if (!BROWSER) throw new Error('未找到 Edge/Chrome（可用 CHROME_PATH 指定）');
+  const profile = path.join(os.tmpdir(), 'anime-invariants-profile');
+  await rm(profile, { recursive: true, force: true });
+  const server = await startServer();
+  let child = null;
+  let ws = null;
+  const results = [];
+
+  try {
+    child = spawn(BROWSER, [
+      '--headless=new',
+      '--disable-gpu',
+      '--no-first-run',
+      ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
+      `--remote-debugging-port=${CDP_PORT}`,
+      `--user-data-dir=${profile}`,
+      '--window-size=1440,1000',
+      'about:blank',
+    ], { stdio: 'ignore' });
+
+    const page = await getDebugPage();
+    ws = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    const cdp = createCdp(ws);
+    await cdp.send('Runtime.enable');
+    await cdp.send('Page.enable');
+
+    await cdp.evaluate(`location.href = 'http://127.0.0.1:${PORT}/'`);
+    await sleep(1200);
+    if (!await waitReady(cdp)) throw new Error('页面未就绪（__FULL_DATA_READY 未置位）');
+
+    // 种 40 条覆盖四种状态，并混合不同进度，让随机动作有的可点
+    await cdp.evaluate([
+      '(function(){',
+      '  var d = (window.ANIME_DATA || []).filter(function (x) { return (Number(x.e) || 0) > 2; }).slice(0, 40);',
+      '  var map = {};',
+      '  var st = ["want","doing","done","drop"];',
+      '  d.forEach(function (x, i) { map[String(x.i)] = { s: st[i % 4], t: 1700000000000 + i, ep: i % 3, u: 1700000001000 + i }; });',
+      "  localStorage.setItem('yuc_my_anime_v1', JSON.stringify(map));",
+      "  localStorage.setItem('yuc_deleted_v1', '{}');",
+      '  return Object.keys(map).length;',
+      '})()',
+    ].join('\n'));
+    await cdp.send('Page.reload');
+    await sleep(1200);
+    if (!await waitReady(cdp)) throw new Error('重载后页面未就绪');
+
+    for (const seed of SEEDS) {
+      let parsed = { problems: ['未返回结果'], last: [] };
+      try {
+        parsed = JSON.parse(await cdp.evaluate(RUN(seed, STEPS)));
+      } catch (e) {
+        parsed = { problems: ['执行失败 ' + e.message.slice(0, 80)], last: [] };
+      }
+      results.push({ seed, problems: parsed.problems || [], last: parsed.last || [] });
+    }
+
+    const jsErrors = cdp.events.filter((e) => e.method === 'Runtime.exceptionThrown');
+    console.log('状态不变量检查');
+    for (const r of results) {
+      const ok = r.problems.length === 0;
+      console.log(`  ${ok ? '✓' : '✗'} 种子 ${r.seed}（${STEPS} 步）${ok ? '' : ' → ' + r.problems.join(' | ')}`);
+      if (!ok) console.log(`    最后动作：${r.last.join(' → ')}`);
+    }
+    console.log(`  ${jsErrors.length === 0 ? '✓' : '✗'} 无 JS 异常 → ${jsErrors.length}`);
+    const failed = results.filter((r) => r.problems.length).length + (jsErrors.length ? 1 : 0);
+    console.log(`\n结果：${results.length + 1 - failed}/${results.length + 1} 通过`);
+    if (failed) process.exitCode = 1;
+  } finally {
+    try { ws && ws.close(); } catch {}
+    if (child) {
+      if (process.platform === 'win32') {
+        spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+      } else {
+        try { child.kill('SIGKILL'); } catch {}
+      }
+    }
+    server.close();
+    await rm(profile, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+main().catch((err) => {
+  console.error('检查异常：' + err.message);
+  process.exitCode = 1;
+});
