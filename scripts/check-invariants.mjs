@@ -325,11 +325,39 @@ async function main() {
       results.push({ seed, problems: parsed.problems || [], last: parsed.last || [] });
     }
 
+    // 刷新一致性：把「偏好保存 / 恢复」从读代码核对变成可执行断言。
+    // 做法：随机动作跑出某个状态 → 记下 hash（writeHash 会写全 16 个字段）→
+    // 抹掉 hash 后重载（于是只能靠 prefs 恢复）→ 恢复出来的 hash 必须与记下的相同。
+    // 少了这个检查，savePrefs 漏一个字段、applyStateMap 少解析一个键，都只有用户刷新时才发现。
+    const stateFingerprint = async () => {
+      // 关掉临时浮层（详情/命令面板/菜单），只留「浏览状态」
+      await cdp.evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true");
+      await sleep(250);
+      return cdp.evaluate(`(() => {
+        const raw = String(location.hash || '').replace(/^#/, '');
+        return raw.split('&').filter((p) => p && p.indexOf('d=') !== 0).join('&');
+      })()`);
+    };
+
+    for (const seed of SEEDS.slice(0, 2)) {
+      await cdp.evaluate(RUN(seed + 900, Math.min(STEPS, 30)));
+      const before = await stateFingerprint();
+      await cdp.evaluate("history.replaceState(null, '', location.pathname + location.search); true");
+      await cdp.send('Page.reload');
+      await sleep(1200);
+      if (!await waitReady(cdp)) throw new Error('刷新一致性检查时页面未就绪');
+      const after = await stateFingerprint();
+      const ok = before && before === after;
+      const problems = ok ? [] : [`刷新前后浏览状态不一致：${before} → ${after}`];
+      results.push({ seed: seed + 900, problems, last: ['刷新一致性'], label: '刷新一致性' });
+    }
+
     const jsErrors = cdp.events.filter((e) => e.method === 'Runtime.exceptionThrown');
     console.log('状态不变量检查');
     for (const r of results) {
       const ok = r.problems.length === 0;
-      console.log(`  ${ok ? '✓' : '✗'} 种子 ${r.seed}（${STEPS} 步）${ok ? '' : ' → ' + r.problems.join(' | ')}`);
+      const label = r.label ? r.label : '种子 ' + r.seed + '（' + STEPS + ' 步）';
+      console.log(`  ${ok ? '✓' : '✗'} ${label}${ok ? '' : ' → ' + r.problems.join(' | ')}`);
       if (!ok) console.log(`    最后动作：${r.last.join(' → ')}`);
     }
     console.log(`  ${jsErrors.length === 0 ? '✓' : '✗'} 无 JS 异常 → ${jsErrors.length}`);

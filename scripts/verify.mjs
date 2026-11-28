@@ -1092,6 +1092,41 @@ async function main() {
     }
     check('无 hash 打开时沿用上次筛选', prefsState === periodCards + '|2024|1', prefsState);
 
+    // 搜索词也是浏览状态的一部分：hash 里一直写着它、applyStateMap 也会读它，
+    // 但 savePrefs 曾经漏掉这个字段——于是「带 hash 刷新」能恢复搜索，
+    // 「从桌面图标重新打开」（无 hash，只能靠 prefs）却只剩筛选条件、搜索框空着，
+    // 用户看到的是一份「筛选还在、搜索没了」的混合状态。
+    await cdp.evaluate(`(() => {
+      const input = document.getElementById('search');
+      input.value = 'fate';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()`);
+    await sleep(500);
+    const hashWithQ = await cdp.evaluate("location.hash");
+    await cdp.evaluate("history.replaceState(null, '', location.pathname + location.search); true");
+    await cdp.send('Page.reload');
+    for (let i = 0; i < 60; i += 1) {
+      try { if (await cdp.evaluate('window.__FULL_DATA_READY === true')) break; } catch {}
+      await sleep(250);
+    }
+    const qRestored = await cdp.evaluate(`(() => {
+      const raw = String(location.hash || '');
+      return [document.getElementById('search').value, /[#&]q=fate(&|$)/.test(raw) ? 'hash-q' : 'no-hash-q'].join('|');
+    })()`);
+    check(
+      '无 hash 打开时搜索词一并恢复',
+      /[#&]q=fate(&|$)/.test(hashWithQ) && qRestored === 'fate|hash-q',
+      hashWithQ + ' → ' + qRestored,
+    );
+    await cdp.evaluate(`(() => {
+      const input = document.getElementById('search');
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()`);
+    await sleep(400);
+
     // 筛选项必须覆盖数据中实际出现的平台与地区
     const platformValues = await cdp.evaluate("[...document.getElementById('platform').options].map((o) => o.value)");
     const regionValues = await cdp.evaluate("[...document.getElementById('region').options].map((o) => o.value)");

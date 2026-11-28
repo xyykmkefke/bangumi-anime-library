@@ -613,6 +613,17 @@ const CASES = [
             (skipped ? '，跳过 ' + skipped + ' 条无效记录' : ''));`,
     before: `          toast(summary);`,
   },
+  // ---- 第二十三轮（2026-11-29）：prefs 漏存搜索词，无 hash 打开时搜索丢失 ----
+  {
+    name: '无 hash 打开时搜索词一并恢复',
+    after: `        t: state.theme,
+        // 搜索词也是浏览状态的一部分：hash 里一直写着它（writeHash 会带 q），
+        // applyStateMap 也会读它，只有这里漏了。于是「带 hash 刷新」能恢复搜索，
+        // 「从桌面图标重新打开」（没有 hash，只能靠 prefs）就只剩筛选条件、搜索框空了——
+        // 同一份状态，两个恢复入口给出不同结果。
+        q: state.q`,
+    before: `        t: state.theme`,
+  },
 ];
 
 function run(cmd, args, opts = {}) {
