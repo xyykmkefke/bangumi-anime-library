@@ -136,6 +136,7 @@ expect(readme.includes('npm run smoke'), 'README 已记录 smoke 命令');
 expect(readme.includes('npm run tags'), 'README 已记录 tags 命令');
 expect(readme.includes('npm run perf'), 'README 已记录 perf 命令');
 expect(readme.includes('npm run check-loading'), 'README 已记录 check-loading 命令');
+expect(readme.includes('npm run views'), 'README 已记录 views 命令');
 
 // ---------- 5. Git / 标签 ----------
 const gitignore = read('.gitignore');

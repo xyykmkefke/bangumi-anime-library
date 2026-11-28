@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.41">
+<meta name="version" content="1.6.42">
 <style>
   :root {
     --bg: #0d0f14;
@@ -2518,7 +2518,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.41</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.42</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -2735,10 +2735,10 @@
   var GENRE_LABEL = {};
   GENRES.forEach(function (g) { GENRE_LABEL[g.id] = g.label; });
 
-  var now = new Date();
+  // 不缓存启动时刻：`var now = new Date()` 曾让「本季」在页面跨过季度边界后失效（v1.6.41）。
+  // 任何「现在」都要现取——默认季度走 currentPeriod()，其余地方只把年份当缺失数据的兜底。
   // 默认季度与「本季」按钮共用 currentPeriod()：数据没覆盖到当前季度时（例如数据停在
   // 去年 10 月而今天是次年 1 月），落在最新有数据的季度，而不是去年同一个月份的空季度。
-  // 此前这里单独按月份取值，于是首屏显示 2026年1月、点「本季」却跳到 2026年10月。
   var bootPeriod = currentPeriod();
   var state = {
     tab: 'all',
@@ -3179,7 +3179,7 @@
   function applyStateMap(map) {
     if (!map) return false;
     var start = META.startYear || 1990;
-    var end = META.endYear || now.getFullYear();
+    var end = META.endYear || new Date().getFullYear();
     var platforms = {};
     var regions = {};
     DATA.forEach(function (x) {
@@ -3513,7 +3513,7 @@
 
   function renderYears() {
     var start = META.startYear || 1990;
-    var end = META.endYear || now.getFullYear();
+    var end = META.endYear || new Date().getFullYear();
     // 「全部」不限制年份，配合分页按评分/热度翻看全库，便于发现老番
     var html = '<button class="pill' + (state.year === 'all' ? ' active' : '') + '" data-year="all"' +
       ' aria-pressed="' + (state.year === 'all' ? 'true' : 'false') + '" title="不限年份，浏览全部番剧">全部</button>';
@@ -3536,7 +3536,7 @@
   function shiftQuarter(delta) {
     var seq = ['1', '4', '7', '10'];
     var start = META.startYear || 1990;
-    var end = META.endYear || now.getFullYear();
+    var end = META.endYear || new Date().getFullYear();
     var year = parseInt(state.year, 10) || end;
     var idx = seq.indexOf(state.season);
     if (idx < 0) {
@@ -4475,7 +4475,7 @@
       });
     } else {
       ids.forEach(function (id) {
-        if (!myMap[id]) myMap[id] = { s: 'want', t: Date.now(), ep: 0, u: Date.now() };
+        if (!myMap[id]) myMap[id] = newEntry('want');
         myMap[id].s = kind;
         myMap[id].u = Date.now();
       });
@@ -5113,6 +5113,15 @@
     render();
   }
 
+  // 新建一条「我的番剧」记录。字段约定：s 状态 / t 加入时间 / ep 已看 / u 最后更新。
+  // 合并、排序、墓碑判定都依赖 t 与 u 的相对大小，所以形状只能有一处定义——
+  // 此前这段字面量在四个入口各抄了一遍（卡片加入、批量、长按菜单、详情加入），
+  // 改一处漏一处就会让某条记录在同步时被判成「更旧」。
+  function newEntry(status) {
+    var ts = Date.now();
+    return { s: status, t: ts, ep: 0, u: ts };
+  }
+
   // 卡片直接加入 / 移出，不打开详情
   function toggleMine(id) {
     var item = byId.get(id);
@@ -5134,7 +5143,7 @@
         }
       });
     } else {
-      myMap[id] = { s: 'want', t: Date.now(), ep: 0, u: Date.now() };
+      myMap[id] = newEntry('want');
       clearDeleted(id);
       saveMine();
       render();
@@ -6186,7 +6195,7 @@
       var status = statusBtn.dataset.status;
       var isNew = !myMap[id];
       if (isNew) {
-        myMap[id] = { s: status, t: Date.now(), ep: 0, u: Date.now() };
+        myMap[id] = newEntry(status);
         clearDeleted(id);
       } else {
         myMap[id].s = status;
@@ -6287,7 +6296,7 @@
       });
       return;
     }
-    myMap[id] = { s: 'want', t: Date.now(), ep: 0, u: Date.now() };
+    myMap[id] = newEntry('want');
     clearDeleted(id);
     saveMine();
     render();
