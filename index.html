@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.40">
+<meta name="version" content="1.6.41">
 <style>
   :root {
     --bg: #0d0f14;
@@ -2518,7 +2518,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.40</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.41</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -3562,12 +3562,15 @@
     render();
   }
 
-  // 当前年份与季度，超出数据范围时收敛到边界
+  // 当前年份与季度，超出数据范围时收敛到边界。
+  // 必须现取时间：`now` 是启动时的常量，页面挂过季度边界（PWA 常见）之后它就成了过去，
+  // 「本季」会坚持说「已经在当前季度」，用户再也回不到新的那一季。
   function currentPeriod() {
     var start = META.startYear || 1990;
-    var end = META.endYear || now.getFullYear();
-    var year = now.getFullYear();
-    var season = String(SEASON_OF_MONTH[now.getMonth() + 1] || 1);
+    var end = META.endYear || new Date().getFullYear();
+    var t = new Date();
+    var year = t.getFullYear();
+    var season = String(SEASON_OF_MONTH[t.getMonth() + 1] || 1);
     if (year > end) { year = end; season = '10'; }
     if (year < start) { year = start; season = '1'; }
     return { y: String(year), s: season };
@@ -5585,8 +5588,11 @@
       { name: '全部番剧', kind: '切换', run: function () { setTab('all'); } },
       { name: '我的番剧', kind: '切换', run: function () { setTab('mine'); } },
       { name: '跳到现在这一季', kind: '筛选', run: function () {
-        state.year = String(META.endYear || now.getFullYear());
-        state.season = String(SEASON_OF_MONTH[now.getMonth() + 1] || 1);
+        // 与「本季」按钮用同一个来源：这里原先自己按 `now` 算了一遍，既会随启动时钟过期，
+        // 也少了「超出数据范围时收敛到边界」的判断——同一个语义的第三份实现
+        var p = currentPeriod();
+        state.year = p.y;
+        state.season = p.s;
         state.q = '';
         searchEl.value = '';
         syncControls();

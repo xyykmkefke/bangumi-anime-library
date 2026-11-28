@@ -546,6 +546,17 @@ const CASES = [
     before: `    if (cfg.lastSync) setSyncStatus('上次同步 ' + fmtTime(cfg.lastSync), 'ok');
     else setSyncStatus(cfg.token ? '尚未同步' : '未配置', '');`,
   },
+  // ---- 第十四轮（2026-11-29）：`now` 是启动常量，跨季度边界后「本季」失效 ----
+  {
+    name: '跨过季度边界后「本季」指向最新季度',
+    after: `    var end = META.endYear || new Date().getFullYear();
+    var t = new Date();
+    var year = t.getFullYear();
+    var season = String(SEASON_OF_MONTH[t.getMonth() + 1] || 1);`,
+    before: `    var end = META.endYear || now.getFullYear();
+    var year = now.getFullYear();
+    var season = String(SEASON_OF_MONTH[now.getMonth() + 1] || 1);`,
+  },
 ];
 
 function run(cmd, args, opts = {}) {

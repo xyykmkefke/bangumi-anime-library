@@ -1276,6 +1276,65 @@ async function main() {
       bootQuarter,
     );
 
+    // 页面挂着跨过季度边界（PWA 常见）：`now` 是启动常量，「本季」与命令面板
+    // 若继续读它，就会坚持说「已经在当前季度」，用户再也回不到新的那一季
+    const mutableClock = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+        const RealDate = Date;
+        window.__fakeNow = new RealDate('2026-09-30T12:00:00Z').getTime();
+        class FakeDate extends RealDate {
+          constructor(...args) { if (args.length === 0) super(window.__fakeNow); else super(...args); }
+          static now() { return window.__fakeNow; }
+        }
+        window.Date = FakeDate;
+      })();`,
+    });
+    await cdp.evaluate("localStorage.removeItem('yuc_prefs_v1'); history.replaceState(null, '', location.pathname); true");
+    await cdp.send('Page.reload');
+    for (let i = 0; i < 80; i += 1) {
+      try { if (await cdp.evaluate('window.__FULL_DATA_READY === true')) break; } catch {}
+      await sleep(250);
+    }
+    const rollover = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const read = () => {
+        const y = document.querySelector('#years .pill.active');
+        const s = document.querySelector('#seasons .pill.active');
+        return [y ? y.dataset.year : '', s ? s.dataset.season : ''].join('-');
+      };
+      const boot = read();
+      // 不刷新，把时钟推过季度边界（9 月底 → 10 月初）
+      window.__fakeNow = new Date('2026-10-01T00:30:00Z').getTime();
+      document.getElementById('nowSeasonBtn').click();
+      await wait(300);
+      const viaButton = read();
+      // 先离开当前季度，再让命令面板自己跳回来
+      [...document.querySelectorAll('#years .pill')].find((b) => b.dataset.year === '2023').click();
+      [...document.querySelectorAll('#seasons .pill')].find((b) => b.dataset.season === '1').click();
+      await wait(300);
+      const away = read();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+      await wait(300);
+      const cmd = [...document.querySelectorAll('#paletteList button.palette-item')]
+        .find((el) => /现在这一季/.test(el.textContent || ''));
+      if (cmd) cmd.click();
+      await wait(300);
+      return [boot, viaButton, away, read(), cmd ? 'cmd' : 'no-cmd'].join('|');
+    })()`);
+    await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: mutableClock.result.identifier });
+    await cdp.evaluate("localStorage.removeItem('yuc_prefs_v1'); true");
+    await cdp.send('Page.reload');
+    for (let i = 0; i < 80; i += 1) {
+      try { if (await cdp.evaluate('window.__FULL_DATA_READY === true')) break; } catch {}
+      await sleep(250);
+    }
+    const ro = rollover.split('|');
+    check(
+      '跨过季度边界后「本季」指向最新季度',
+      ro[0] === '2026-7' && ro[1] === '2026-10' && ro[2] === '2023-1' && ro[3] === '2026-10' && ro[4] === 'cmd',
+      rollover,
+    );
+
     // 封面加载态与失败兜底
     const loadFlags = await cdp.evaluate(`(() => {
       const covers = [...document.querySelectorAll('.cover')].filter((c) => c.querySelector('img'));
