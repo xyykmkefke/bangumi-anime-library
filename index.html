@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.43">
+<meta name="version" content="1.6.44">
 <style>
   :root {
     --bg: #0d0f14;
@@ -2518,7 +2518,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.43</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.44</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -7368,7 +7368,10 @@
       var ep = Math.max(Number(l.ep) || 0, r.ep);
       var total = Number((byId.get(id) || {}).e) || 0;
       var status = newer.s;
-      if (total > 0 && ep >= total) status = 'done';
+      // 「进度追平 ⇒ 看完」只用于解释双方都没表态的推导态；「弃番」是用户的显式选择，
+      // 与加载期校正（applyFullData）同一条留手：合并一次就把弃番改回看完，
+      // 等于每次同步都在撤销用户的决定，而且会把这个改动推回云端
+      if (total > 0 && ep >= total && status !== 'drop') status = 'done';
       var joined = Math.min(Number(l.t) || Infinity, r.t || Infinity);
       var next = {
         s: status,

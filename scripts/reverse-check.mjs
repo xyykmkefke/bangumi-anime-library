@@ -570,6 +570,12 @@ const CASES = [
         epFixed += 1;
       }`,
   },
+  // ---- 第十七轮（2026-11-29）：同步合并里同一条规则照样覆盖「弃番」 ----
+  {
+    name: '同步合并不改写弃番',
+    after: `      if (total > 0 && ep >= total && status !== 'drop') status = 'done';`,
+    before: `      if (total > 0 && ep >= total) status = 'done';`,
+  },
 ];
 
 function run(cmd, args, opts = {}) {

@@ -3609,6 +3609,64 @@ async function main() {
       corruptSync,
     );
 
+    // 同步合并也不能把「弃番」改成「看完」：与加载期校正同一条越权。
+    // 远端这条更新（u 更晚）、状态弃番、进度追平；合并后必须仍是弃番。
+    const dropMock = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+        const real = window.fetch.bind(window);
+        window.fetch = function (url, opts) {
+          if (String(url).indexOf('api.github.com') < 0) return real.apply(this, arguments);
+          const method = (opts && opts.method) || 'GET';
+          const item = (window.ANIME_DATA || []).find((x) => (Number(x.e) || 0) > 0) || {};
+          window.__dropId = String(item.i);
+          const headers = { 'Content-Type': 'application/json' };
+          if (method === 'GET') {
+            return Promise.resolve(new Response(JSON.stringify({
+              id: 'gist-drop',
+              updated_at: 'T2',
+              files: { 'yuc-anime-list.json': { content: JSON.stringify({
+                app: 'yuc-anime-list', version: 3, updatedAt: new Date().toISOString(),
+                items: [{ id: Number(item.i), status: 'drop', addedAt: 1, ep: Number(item.e) || 1, updatedAt: Date.now() }],
+                deleted: {},
+              }) } },
+            }), { status: 200, headers }));
+          }
+          return Promise.resolve(new Response(JSON.stringify({ id: 'gist-drop', updated_at: 'T3' }), { status: 200, headers }));
+        };
+      })();`,
+    });
+    await cdp.evaluate(`(function(){
+      var item = (window.ANIME_DATA || []).find(function (x) { return (Number(x.e) || 0) > 0; }) || {};
+      var map = {};
+      map[String(item.i)] = { s: 'drop', t: 1, ep: Number(item.e) || 1, u: 1 };
+      localStorage.setItem('yuc_my_anime_v1', JSON.stringify(map));
+      localStorage.setItem('yuc_deleted_v1', '{}');
+      localStorage.setItem('yuc_gist_v1', JSON.stringify({ token: 'ghp_mock', gistId: 'gist-drop', lastSync: 0 }));
+      return true;
+    })()`);
+    await cdp.send('Page.reload');
+    for (let i = 0; i < 80; i += 1) {
+      try { if (await cdp.evaluate('window.__FULL_DATA_READY === true')) break; } catch {}
+      await sleep(250);
+    }
+    let dropSync = '';
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        dropSync = await cdp.evaluate(`(() => {
+          const id = window.__dropId;
+          if (!id) return '';
+          const map = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}');
+          const e = map[id];
+          return e ? e.s : '';
+        })()`);
+        if (dropSync) break;
+      } catch {}
+      await sleep(250);
+    }
+    await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: dropMock.result.identifier });
+    await cdp.evaluate("localStorage.removeItem('yuc_gist_v1'); localStorage.removeItem('yuc_my_anime_v1'); true");
+    check('同步合并不改写弃番', dropSync === 'drop', dropSync);
+
     // 云同步：远端新增、远端状态更新、远端删除三类情况都要正确合并并回写
     const mockScript = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
       source: `(() => {
