@@ -4069,7 +4069,19 @@ async function main() {
     check('导入以 force 落盘', /saveMine\(\{ force: true \}\)/.test(impSrc));
     // 间距上限要放宽到 300：中间那行 try/catch 带中文注释就有 90+ 字符，
     // 原来写 120 会让判据恒假（断言永远 FAIL，看起来却像代码没写）。
-    check('导入成功后解除墓碑损坏暂停', /if \(deletedCorrupt\) \{[\s\S]{0,300}deletedCorrupt = false;/.test(impSrc));
+    // v1.6.37 起这条的语义升级了：不再是「导入就无条件解除」，
+    // 而是「确实写进磁盘、回读确认后才解除」。原来的写法只要求出现
+    // `deletedCorrupt = false`，正好放过了「写不进也照样清零」的缺陷
+    // ——无条件置真/置假这类问题，光看「有没有这一句」永远看不出来。
+    const tombResetSrc = impSrc.slice(
+      impSrc.indexOf('if (deletedCorrupt) {'),
+      impSrc.indexOf('if (deletedCorrupt) {') + 700,
+    );
+    check('导入时墓碑损坏的解除以「真的写进去」为前提',
+      /deletedCorrupt = false;/.test(tombResetSrc) &&
+      /localStorage\.getItem\(DEL_KEY\) === '\{\}'/.test(tombResetSrc) &&
+      /if \(delReset\) \{[\s\S]{0,80}deletedCorrupt = false;/.test(tombResetSrc),
+      tombResetSrc.slice(0, 120));
 
     // ⑥ 转义函数必须覆盖单引号与反引号：当前属性全用双引号，但缺这两个字符
     //    意味着将来任何人写 data-x='...' 就立刻是 XSS，属于零成本回归风险。
@@ -5713,6 +5725,207 @@ async function main() {
       edgeNav && edgeNav.upStayed === true && edgeNav.dnStayed === true &&
       /最新/.test(edgeNav.upToast || '') && /最早/.test(edgeNav.dnToast || ''),
       JSON.stringify(edgeNav));
+
+    // ---- v1.6.37 失败分支：这四处 catch 从来没被执行过 ----
+    // 用「给每个 catch 插探针、跑全量」统计出来的：41 个 catch 里 31 个从未命中。
+    // 「从没被点过」是客观事实，读代码只会觉得每处都写了处理。
+
+    // ⑱ 断开云同步：removeItem 失败时不能报「已断开」。
+    //    原先 `try { removeItem } catch { /* 忽略 */ }` 之后无条件报成功——
+    //    令牌还在磁盘上，刷新页面就自己连回来，而用户以为已经断开。
+    await cdp.evaluate(`(() => {
+      localStorage.setItem('yuc_gist_v1', JSON.stringify({ token: 'ghp_cut_probe', gistId: 'gg1' }));
+      return true;
+    })()`);
+    await cdp.send('Page.reload');
+    await sleep(1400);
+    const cutFail = await cdp.evaluate(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const KEY = 'yuc_gist_v1';
+      const origRemove = Storage.prototype.removeItem;
+      Storage.prototype.removeItem = function (k) {
+        if (k === KEY) { const e = new Error('readonly'); e.name = 'SecurityError'; throw e; }
+        return origRemove.call(this, k);
+      };
+      window.confirm = () => true;
+      document.getElementById('syncDisconnectBtn').click();
+      await sleep(500);
+      Storage.prototype.removeItem = origRemove;
+      const stillOnDisk = /ghp_cut_probe/.test(localStorage.getItem(KEY) || '');
+      const status = (document.getElementById('syncStatus') || {}).textContent || '';
+      const toastText = (document.getElementById('toast') || {}).textContent || '';
+      localStorage.removeItem(KEY);
+      return {
+        stillOnDisk,
+        claimedDisconnected: /已断开/.test(status) || /已断开/.test(toastText),
+        saidFailed: /未能断开/.test(status) || /未能断开/.test(toastText),
+        status: status.slice(0, 40),
+      };
+    })()`).catch((e) => ({ err: e.message }));
+    check('断开同步失败时不说「已断开」，且如实说明令牌未清除',
+      cutFail && cutFail.stillOnDisk === true && cutFail.claimedDisconnected === false &&
+      cutFail.saidFailed === true, JSON.stringify(cutFail));
+
+    // ⑲ 清单写入成功后要撤掉自己那条失败横幅。
+    //    「失败时亮起」与「成功时熄灭」必须成对，否则用户腾出空间重试成功后，
+    //    横幅还挂着「改动暂不保存」，他无法判断救回来没有。
+    await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); true");
+    await cdp.send('Page.reload');
+    await sleep(1400);
+    const warnPair = await cdp.evaluate(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const KEY = 'yuc_my_anime_v1';
+      const warn = document.getElementById('storageWarn');
+      document.querySelectorAll('.tab')[0].click();
+      await sleep(600);
+      // 每次点不同的卡片：同一张卡片点第二下是「移出」，也是写操作但语义相反，
+      // 用它验证「成功时收横幅」会被「移出后清单变空」干扰，读不出稳定结论。
+      const pick = (i) => document.querySelectorAll('#grid .card [data-act="toggle"]')[i];
+      if (!pick(0) || !pick(1)) return { err: 'no-card' };
+      // 阶段 A：写失败
+      const origSet = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) {
+        if (k === KEY) { const e = new Error('quota'); e.name = 'QuotaExceededError'; throw e; }
+        return origSet.call(this, k, v);
+      };
+      pick(0).click();
+      await sleep(700);
+      const fail = { hidden: warn.hidden, text: warn.textContent.slice(0, 18) };
+      // 阶段 B：存储恢复，点另一张卡片，应当写成功
+      Storage.prototype.setItem = origSet;
+      pick(1).click();
+      await sleep(800);
+      const ok = {
+        hidden: warn.hidden,
+        text: warn.textContent.slice(0, 18),
+        saved: (localStorage.getItem(KEY) || '').length > 2,
+      };
+      localStorage.removeItem(KEY);
+      return { fail, ok };
+    })()`).catch((e) => ({ err: e.message }));
+    check('清单写入失败后成功时，失败横幅能收起（失败/恢复成对）',
+      warnPair && warnPair.fail && warnPair.fail.hidden === false &&
+      warnPair.ok && warnPair.ok.saved === true && warnPair.ok.hidden === true,
+      JSON.stringify(warnPair));
+    // 反向：[存储被禁用] 那条不该被 saveMine 的成功路径顺手清掉
+    const warnOwnerKeep = await cdp.evaluate(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const warn = document.getElementById('storageWarn');
+      // 手动模拟「存储被禁用」这条横幅在场（owner=disabled）
+      warn.hidden = false;
+      warn.textContent = '当前浏览器禁用了本地存储，加入的番剧只在本次打开期间有效。';
+      // 走一次正常的 saveMine 成功路径（此时存储其实可用）
+      document.querySelectorAll('.tab')[0].click();
+      await sleep(500);
+      const btn = document.querySelector('#grid .card [data-act="toggle"]');
+      if (btn) btn.click();
+      await sleep(800);
+      const stillShown = !warn.hidden;
+      localStorage.removeItem('yuc_my_anime_v1');
+      return { stillShown, text: warn.textContent.slice(0, 16) };
+    })()`).catch((e) => ({ err: e.message }));
+    check('别人的警告不会被写入成功顺手清掉（只撤自己那条）',
+      warnOwnerKeep && warnOwnerKeep.stillShown === true, JSON.stringify(warnOwnerKeep));
+
+    // ⑳ 墓碑写不进时不能解封同步：注释写「写不进就保持暂停」，代码却无条件清零。
+    //    磁盘上 DEL_KEY 还是损坏内容、内存里却认定墓碑可用，下次同步推空墓碑上去，
+    //    等于向所有设备广播「我没删过任何东西」。
+    await cdp.evaluate(`(() => {
+      localStorage.setItem('yuc_deleted_v1', '{broken');
+      localStorage.setItem('yuc_my_anime_v1', '{}');
+      localStorage.setItem('yuc_gist_v1', JSON.stringify({ token: 'ghp_tomb_probe', gistId: 'g9' }));
+      return true;
+    })()`);
+    await cdp.send('Page.reload');
+    await sleep(2200);
+    const tombUnssealed = await cdp.evaluate(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const DEL = 'yuc_deleted_v1';
+      const pausedBefore = /删除记录损坏/.test((document.getElementById('syncStatus') || {}).textContent || '');
+      const origSet = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) {
+        if (k === DEL) { const e = new Error('quota'); e.name = 'QuotaExceededError'; throw e; }
+        return origSet.call(this, k, v);
+      };
+      const anyId = (window.ANIME_DATA || [])[0] && (window.ANIME_DATA || [])[0].i;
+      const payload = { app: 'yuc-anime-list', version: 3,
+        items: [{ id: Number(anyId), status: 'done', ep: 1 }], deleted: {} };
+      const input = document.getElementById('fileInput');
+      const dt = new DataTransfer();
+      dt.items.add(new File([JSON.stringify(payload)], 'b.json', { type: 'application/json' }));
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await sleep(1500);
+      Storage.prototype.setItem = origSet;
+      // 导入后手动点一次同步：仍被拦着 → 状态栏还是「删除记录损坏」
+      const syncBtn = document.getElementById('syncBtn');
+      if (syncBtn) syncBtn.click();
+      await sleep(400);
+      const tok = document.getElementById('gistToken');
+      const gid = document.getElementById('gistId');
+      if (tok) tok.value = 'ghp_tomb_probe';
+      if (gid) gid.value = 'g9';
+      const nowBtn = document.getElementById('syncNowBtn');
+      if (nowBtn) nowBtn.click();
+      await sleep(1200);
+      const statusAfter = (document.getElementById('syncStatus') || {}).textContent || '';
+      const delOnDisk = String(localStorage.getItem(DEL) || '').slice(0, 10);
+      localStorage.removeItem(DEL);
+      localStorage.removeItem('yuc_gist_v1');
+      localStorage.removeItem('yuc_my_anime_v1');
+      return {
+        pausedBefore, delOnDisk,
+        stillPaused: /删除记录损坏/.test(statusAfter),
+        statusAfter: statusAfter.slice(0, 34),
+      };
+    })()`).catch((e) => ({ err: e.message }));
+    check('墓碑写不进时同步仍保持暂停（不推空墓碑）',
+      tombUnssealed && tombUnssealed.pausedBefore === true &&
+      tombUnssealed.delOnDisk === '{broken' && tombUnssealed.stillPaused === true,
+      JSON.stringify(tombUnssealed));
+
+    // ㉑ 视图数据读不出来时不能当「还没保存过」：否则存一个新视图就把原件整份覆盖。
+    //    清单本体早有 mineCorrupt 只读保护，同一个文件里两处同类数据一个有一个没有。
+    await cdp.evaluate("localStorage.removeItem('yuc_views_v1'); localStorage.removeItem('yuc_views_v1_broken'); true");
+    await cdp.send('Page.reload');
+    await sleep(1400);
+    const viewsGuard = await cdp.evaluate(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const V = 'yuc_views_v1';
+      localStorage.setItem(V, '[{"name":"我的科幻视图","tab":"all"');  // 故意截断
+      // 必须刷新才能让 loadViews 走一次失败分支
+      return 'seeded';
+    })()`);
+    await cdp.send('Page.reload');
+    await sleep(1600);
+    const viewsGuardOut = await cdp.evaluate(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const V = 'yuc_views_v1';
+      const brokenRaw = localStorage.getItem(V);
+      document.getElementById('viewsBtn').click();
+      await sleep(450);
+      const menuText = (document.getElementById('viewsMenu') || {}).textContent || '';
+      const claimsEmpty = /还没有保存的视图/.test(menuText);
+      const explainsCorrupt = /读取失败/.test(menuText);
+      window.prompt = () => '新视图';
+      const saveBtn = document.querySelector('[data-view-save]');
+      if (saveBtn) saveBtn.click();
+      await sleep(700);
+      const after = localStorage.getItem(V);
+      const preserved = after === brokenRaw;
+      const backedUp = !!localStorage.getItem(V + '_broken');
+      const toastText = (document.getElementById('toast') || {}).textContent || '';
+      const saidSaved = /已保存视图/.test(toastText);
+      localStorage.removeItem(V);
+      localStorage.removeItem(V + '_broken');
+      return { claimsEmpty, explainsCorrupt, preserved, backedUp, saidSaved,
+               toastText: toastText.slice(0, 40) };
+    })()`).catch((e) => ({ err: e.message }));
+    check('视图数据损坏时说明读失败且不覆盖原件',
+      viewsGuardOut && viewsGuardOut.claimsEmpty === false &&
+      viewsGuardOut.explainsCorrupt === true &&
+      viewsGuardOut.preserved === true && viewsGuardOut.backedUp === true &&
+      viewsGuardOut.saidSaved === false, JSON.stringify(viewsGuardOut));
 
     // 清空测试数据，避免污染用户清单
     await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_prefs_v1'); localStorage.removeItem('yuc_backup_v1'); localStorage.removeItem('yuc_continue_sort_v1'); localStorage.removeItem('yuc_dirty_v1'); localStorage.removeItem('yuc_deleted_v1'); localStorage.removeItem('yuc_gist_v1'); localStorage.removeItem('yuc_backup_warn_v1'); localStorage.removeItem('yuc_views_v1');");

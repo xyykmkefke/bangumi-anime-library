@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.36">
+<meta name="version" content="1.6.37">
 <style>
   :root {
     --bg: #0d0f14;
@@ -2518,7 +2518,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.36</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.37</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -2890,10 +2890,11 @@
       // 之前那条「删除记录无法保存」的横幅要撤掉：这次写成功了，
       // 再挂着会让用户以为问题还在（而它只是三分钟前的历史状态）。
       // 但只撤自己那条——别的警告（存储被禁用、清单损坏）不该被顺手清掉。
+      // 原先是按 textContent === DEL_WARN_TEXT 比对，改一个字就静默失效；
+      // 改为按「谁写的」判断（见 warnOwner）。
       if (delFailedAt) {
         delFailedAt = 0;
-        var w = $('storageWarn');
-        if (w && !w.hidden && w.textContent === DEL_WARN_TEXT) w.hidden = true;
+        clearStorageWarn('del');
       }
       return true;
     } catch (e) {
@@ -2903,7 +2904,7 @@
       delFailedAt = Date.now();
       // toast 三秒就没了，而这件事的后果要等到下次同步才显形，
       // 必须留一条不会被覆盖的常驻通道。文案只讲「删除标记」，因为清单本体是写成功的。
-      showStorageWarn(DEL_WARN_TEXT);
+      showStorageWarn(DEL_WARN_TEXT, 'del');
       return false;
     }
   }
@@ -2931,11 +2932,29 @@
   var saveFailedAt = 0;
   var saveFailReason = '';
 
-  function showStorageWarn(text) {
+  // 横幅是单例：清单写入失败、删除标记写入失败、存储被禁用、清单损坏，四处都往同一个
+  // #storageWarn 里写。谁写的必须记住，否则「写成功时撤掉自己那条」无从判断——
+  // 按文案比对会在改一个字之后静默失效（本项目已有同类事故）。
+  // 取值：'' | 'save' | 'del' | 'corrupt' | 'disabled'
+  var warnOwner = '';
+
+  function showStorageWarn(text, owner) {
     var warnEl = $('storageWarn');
     if (!warnEl) return;
     warnEl.hidden = false;
     warnEl.textContent = text;
+    warnOwner = owner || 'save';
+  }
+
+  // 写成功时只撤自己那条。别的警告（存储被禁用、清单损坏）不该被顺手清掉：
+  // 那两种状态下「这次写成功了」并不能说明问题解决了——
+  // 存储被禁用时根本写不进成功分支，而清单损坏是被 force 强写的，
+  // 原件已经被覆盖，横幅撤掉就等于把「你的数据被覆盖了」这件事藏起来。
+  function clearStorageWarn(owner) {
+    if (warnOwner !== owner) return;
+    var warnEl = $('storageWarn');
+    if (warnEl) warnEl.hidden = true;
+    warnOwner = '';
   }
 
   function saveMine(opts) {
@@ -2945,7 +2964,7 @@
     // 那两条路径上原件已经由用户导出备份过，再拦着会让「导出后重新导入」
     // 这句提示变成死循环——导入自己就调 saveMine，被自己拦下。
     if (mineCorrupt && !(opts && opts.force)) {
-      showStorageWarn('本地清单读取失败，改动暂不保存（原件已备份到浏览器存储）。请导出备份后重新导入。');
+      showStorageWarn('本地清单读取失败，改动暂不保存（原件已备份到浏览器存储）。请导出备份后重新导入。', 'corrupt');
       saveFailReason = 'corrupt';
       saveFailedAt = Date.now();
       return false;
@@ -2955,8 +2974,16 @@
       // 写入成功即解除只读保护：损坏的原件此时已被合法数据覆盖
       if (mineCorrupt && opts && opts.force) {
         mineCorrupt = false;
-        $('storageWarn').hidden = true;
+        // 只撤自己那条「清单读取失败」横幅。原先这里直接 $('storageWarn').hidden = true，
+        // 会顺手清掉别人的警告——比如「存储已满」那条比他更该被看见。
+        clearStorageWarn('corrupt');
       }
+      // 写成功了就把自己上次挂的失败横幅撤掉：失败时亮起、成功时熄灭必须成对，
+      // 否则用户按提示腾出空间、重试成功之后，横幅还挂着「改动暂不保存」，
+      // 他无法判断到底救回来没有，只会以为导出备份也不管用。
+      // 原先这里完全没有撤销动作——persistDeleted 有，saveMine 没有，
+      // 同一个模块里两处同类操作处理不一致，读代码时很容易以为整块都周全了。
+      clearStorageWarn('save');
     } catch (e) {
       // 写入失败（配额满 / 隐私模式）时内存已改、磁盘没改，必须常驻提示，否则刷新后改动凭空消失。
       // 文案要区分「禁用」与「写满」：原先一律说「浏览器禁用了本地存储」，
@@ -2967,7 +2994,7 @@
       saveFailReason = (e && (e.name === 'QuotaExceededError' || e.code === 22)) ? 'quota' : 'blocked';
       showStorageWarn(saveFailReason === 'quota'
         ? '本地存储已满，改动暂不保存。请导出备份后清理浏览器数据，或删除部分已看记录再试。'
-        : '当前浏览器禁用了本地存储，加入的番剧只在本次打开期间有效。请切到「我的番剧」用「导出备份」保存结果。');
+        : '当前浏览器禁用了本地存储，加入的番剧只在本次打开期间有效。请切到「我的番剧」用「导出备份」保存结果。', 'save');
       toast('本地存储写入失败：本次改动未保存，请导出备份后重试');
       saveFailedAt = Date.now();
       return false;
@@ -4477,19 +4504,40 @@
   // 上限提成常量：原先逻辑里写 slice(0, 12)、文案里一个数字都没有，
   // 改一处就静默不一致。现在两边引用同一个值。
   var VIEWS_MAX = 12;
+  // 视图读取失败过就置真，并停止写入：视图是用户手搭的筛选组合，不像搜索历史
+  // 那样可再生。原先读失败静默返回 []，界面显示「还没有保存的视图」，
+  // 用户以为从没存过，随手存一个新的——saveViews 用 [新视图] 把损坏但可抢救的
+  // 原件整份覆盖掉，救不回来了。清单本体（loadMine）早有 mineCorrupt 只读保护，
+  // 同一个文件里两处同类数据一个有一个没有，是最容易看漏的那种不对称。
+  var viewsCorrupt = false;
   function loadViews() {
     if (!canStore) return [];
     try {
-      var arr = JSON.parse(localStorage.getItem(VIEWS_KEY) || '[]');
-      return Array.isArray(arr)
-        ? arr.filter(function (v) { return v && typeof v === 'object'; })
-        : [];
-    } catch (e) { return []; }
+      var raw = localStorage.getItem(VIEWS_KEY);
+      if (!raw) return [];
+      var arr = JSON.parse(raw);
+      // 不是数组也算损坏：[] 是合法空数组，和「解析不出来」是两件事。
+      // 合成一个的话，用户「确实没存过视图」时也会被误判成损坏。
+      if (!Array.isArray(arr)) { viewsCorrupt = true; return []; }
+      return arr.filter(function (v) { return v && typeof v === 'object'; });
+    } catch (e) {
+      // 留一份原件备查：只在第一次损坏时写，避免把已经备份过的好副本覆盖成空
+      viewsCorrupt = true;
+      try {
+        if (!localStorage.getItem(VIEWS_KEY + '_broken')) {
+          localStorage.setItem(VIEWS_KEY + '_broken', String(localStorage.getItem(VIEWS_KEY) || ''));
+        }
+      } catch (e2) { /* 备份不进去也不影响只读保护 */ }
+      return [];
+    }
   }
   // 返回是否真的写进了磁盘：视图是用户手搭的筛选组合，不像搜索历史那样可再生，
   // 写失败却提示「已保存」，刷新后就没了。原先这里是 `catch (e) { /* 忽略 */ }`。
   function saveViews(arr) {
     if (!canStore) return false;
+    // 读失败过就拒绝写入：否则「存一个新视图」会把损坏的原件整份覆盖。
+    // 与 saveMine 的 mineCorrupt 只读保护同一个道理。
+    if (viewsCorrupt) return false;
     try { localStorage.setItem(VIEWS_KEY, JSON.stringify(arr.slice(0, VIEWS_MAX))); return true; }
     catch (e) { return false; }
   }
@@ -4522,13 +4570,22 @@
   function renderViewsMenu() {
     var menu = $('viewsMenu');
     var views = loadViews();
-    var html = views.length
-      ? views.map(function (v, i) {
+    // 「一条都没有」和「有但读不出来」是两种状态，不能合成一句。
+    // 前者用户该去新建，后者用户该去导出备份——文案必须说清是哪一种，
+    // 否则他会按「还没保存过」的理解去保存一个新视图，把原件覆盖掉。
+    var html;
+    if (viewsCorrupt) {
+      html = '<div class="popmenu-empty">视图数据读取失败，暂时无法保存新视图（原件已另存备查）。' +
+        '请先导出备份，再清除浏览器数据后重新导入。</div>';
+    } else if (views.length) {
+      html = views.map(function (v, i) {
         return '<div class="vrow"><button type="button" data-view-apply="' + i + '">' + escapeHtml(v.name) +
           '</button><button type="button" class="vdel" data-view-del="' + i + '" aria-label="删除视图 ' +
           escapeHtml(v.name) + '">×</button></div>';
-      }).join('')
-      : '<div class="popmenu-empty">还没有保存的视图</div>';
+      }).join('');
+    } else {
+      html = '<div class="popmenu-empty">还没有保存的视图</div>';
+    }
     html += '<hr><button type="button" data-view-save="1">保存当前筛选为视图</button>';
     menu.innerHTML = html;
   }
@@ -5392,7 +5449,9 @@
       views.splice(idx, 1);
       if (!saveViews(views)) {
         // 没写进磁盘就不要说「已删除」，否则刷新后视图又回来了，用户以为删除失灵
-        toast('删除失败：本地存储不可用（配额满或隐私模式）');
+        toast(viewsCorrupt
+          ? '删除失败：原有视图数据读取失败，为避免覆盖原件已停止写入。请先导出备份'
+          : '删除失败：本地存储不可用（配额满或隐私模式）');
         renderViewsMenu();
         return;
       }
@@ -5406,7 +5465,12 @@
           // 按原下标插回；若期间又删了别的视图导致下标失效，就放回末尾
           if (idx >= 0 && idx <= cur.length) cur.splice(idx, 0, gone);
           else cur.push(gone);
-          if (!saveViews(cur)) { toast('撤销失败：本地存储不可用'); return; }
+          if (!saveViews(cur)) {
+            toast(viewsCorrupt
+              ? '撤销失败：视图数据读取失败，已停止写入。请先导出备份'
+              : '撤销失败：本地存储不可用');
+            return;
+          }
           renderViewsMenu();
           toast('已恢复视图：' + gone.name);
         }
@@ -5436,8 +5500,13 @@
       var okv = saveViews(arr);
       renderViewsMenu();
       if (!okv) {
-        // 写失败时不能说「已保存」，否则刷新后视图凭空消失
-        toast('视图保存失败：本地存储不可用（配额满或隐私模式）');
+        // 写失败时不能说「已保存」，否则刷新后视图凭空消失。
+        // 但也不能一律说「配额满或隐私模式」：视图数据读不出来时同样会走到这里，
+        // 而那时用户的下一步动作是「导出备份再清除数据」，不是去翻浏览器设置。
+        // 同一个失败出口对应两种成因，必须分开讲——否则用户在错误的方向上找半天。
+        toast(viewsCorrupt
+          ? '视图保存失败：原有视图数据读取失败，为避免覆盖原件已停止写入。请先导出备份'
+          : '视图保存失败：本地存储不可用（配额满或隐私模式）');
         return;
       }
       var msg = '已保存视图：' + name.trim();
@@ -5454,7 +5523,12 @@
           // 直接按「删掉刚存的那个、把被挤掉的放回去」来还原
           var cur = loadViews().filter(function (v) { return v.name !== name.trim(); });
           evicted.forEach(function (v) { cur.push(v); });
-          if (!saveViews(cur)) { toast('撤销失败：本地存储不可用'); return; }
+          if (!saveViews(cur)) {
+            toast(viewsCorrupt
+              ? '撤销失败：视图数据读取失败，已停止写入。请先导出备份'
+              : '撤销失败：本地存储不可用');
+            return;
+          }
           renderViewsMenu();
           toast('已撤销保存视图：' + name.trim());
         }
@@ -6798,9 +6872,23 @@
         // 「以这份备份为权威」，损坏的墓碑本来就读不出内容，重置成空对象
         // 是唯一能恢复同步的做法（真正的删除记录已经在损坏时丢了）。
         if (deletedCorrupt) {
-          try { localStorage.setItem(DEL_KEY, '{}'); } catch (e2) { /* 写不进就保持暂停 */ }
-          myDeleted = {};
-          deletedCorrupt = false;
+          // 注释原先写「写不进就保持暂停」，代码却无条件清零——
+          // 于是磁盘上 DEL_KEY 还是损坏内容、内存里已认定「墓碑可用」，
+          // 下一次同步会把空墓碑推上去，等于向所有设备广播「我没删过任何东西」，
+          // 别处删掉的条目会被当成新增全部拉回来。
+          // 必须回读确认真的写进去了才解封：removeItem/setItem 静默无效是常见形态。
+          var delReset = false;
+          try {
+            localStorage.setItem(DEL_KEY, '{}');
+            delReset = localStorage.getItem(DEL_KEY) === '{}';
+          } catch (e2) { delReset = false; }
+          if (delReset) {
+            myDeleted = {};
+            deletedCorrupt = false;
+          }
+          // 写不进就什么都不改：同步继续处于暂停，界面上仍写着
+          // 「删除记录损坏，已暂停同步」，用户至少知道还没恢复。
+          // 强行清掉只读保护会让界面说「已恢复」而风险照旧存在。
         }
         // force: 清单本身已损坏时，导入正是用户被引导来做的恢复手段。
         // 不加这个参数的话 saveMine 的只读保护会把导入拦下，
@@ -7356,9 +7444,22 @@
   $('syncDisconnectBtn').addEventListener('click', function () {
     if (!confirm('断开云同步？已保存的 Gist 不会被删除。')) return;
     clearSyncRetry();
+    // 删除类操作不能只信「没抛异常」：removeItem 在某些实现下静默无效，
+    // 必须读回来确认真的没了。原先这里是 `try { removeItem } catch { /* 忽略 */ }`
+    // 然后无条件报「已断开」——令牌其实还在磁盘上，刷新页面就自己连回来，
+    // 而用户以为已经断开。这里关系到的是访问令牌，不是一次性的界面状态。
+    try { localStorage.removeItem(GIST_KEY); } catch (e) { /* 下面统一回读判断 */ }
+    var stillThere = true;
+    try { stillThere = !!localStorage.getItem(GIST_KEY); } catch (e) { stillThere = true; }
+    if (stillThere) {
+      // 内存状态一概不动：界面继续显示「已连接」，与磁盘保持一致。
+      // 清了内存又报成功是最糟的组合——界面说断开、存储里还连着，刷新就复活。
+      setSyncStatus('未能断开：本机保存的令牌清除失败（本地存储被禁用或只读），请手动清除浏览器数据', 'err');
+      toast('云同步未能断开：令牌仍保存在本机');
+      return;
+    }
     // 递增世代号，让在途请求的回写失效；否则它们成功返回后会把 Token 又写回磁盘
     cfgEpoch += 1;
-    try { localStorage.removeItem(GIST_KEY); } catch (e) { /* 忽略 */ }
     syncCfg = {};
     $('gistToken').value = '';
     $('gistId').value = '';
@@ -7686,16 +7787,14 @@
     setTimeout(loadT2CN, 1500);
   }
   if (!canStore) {
-    $('storageWarn').hidden = false;
+    // 记下 owner，否则后面任何一次 saveMine 成功都可能把这条「存储被禁用」撤掉，
+    // 而 canStore 为假时根本不存在「写成功」这回事。这条必须留到最后。
+    showStorageWarn($('storageWarn').textContent.trim(), 'disabled');
   }
   // 清单解析失败时立刻常驻提示：用户一进页面就该知道当前清单读不出来，
   // 而不是等到某次写入被拦下才看到（那时可能已经以为空清单是真实状态）
   if (mineCorrupt) {
-    var warnBoot = $('storageWarn');
-    if (warnBoot) {
-      warnBoot.hidden = false;
-      warnBoot.textContent = '本地清单读取失败，改动暂不保存（原件已备份到浏览器存储）。请导出备份后重新导入。';
-    }
+    showStorageWarn('本地清单读取失败，改动暂不保存（原件已备份到浏览器存储）。请导出备份后重新导入。', 'corrupt');
   }
   // 已配置云同步时，启动后自动与 Gist 合并一次
   syncCfg = loadSyncCfg();

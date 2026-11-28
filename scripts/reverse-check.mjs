@@ -188,7 +188,12 @@ const CASES = [
           // 按原下标插回；若期间又删了别的视图导致下标失效，就放回末尾
           if (idx >= 0 && idx <= cur.length) cur.splice(idx, 0, gone);
           else cur.push(gone);
-          if (!saveViews(cur)) { toast('撤销失败：本地存储不可用'); return; }
+          if (!saveViews(cur)) {
+            toast(viewsCorrupt
+              ? '撤销失败：视图数据读取失败，已停止写入。请先导出备份'
+              : '撤销失败：本地存储不可用');
+            return;
+          }
           renderViewsMenu();
           toast('已恢复视图：' + gone.name);
         }
@@ -287,7 +292,12 @@ const CASES = [
           // 直接按「删掉刚存的那个、把被挤掉的放回去」来还原
           var cur = loadViews().filter(function (v) { return v.name !== name.trim(); });
           evicted.forEach(function (v) { cur.push(v); });
-          if (!saveViews(cur)) { toast('撤销失败：本地存储不可用'); return; }
+          if (!saveViews(cur)) {
+            toast(viewsCorrupt
+              ? '撤销失败：视图数据读取失败，已停止写入。请先导出备份'
+              : '撤销失败：本地存储不可用');
+            return;
+          }
           renderViewsMenu();
           toast('已撤销保存视图：' + name.trim());
         }
@@ -331,7 +341,7 @@ const CASES = [
     after: `      delFailedAt = Date.now();
       // toast 三秒就没了，而这件事的后果要等到下次同步才显形，
       // 必须留一条不会被覆盖的常驻通道。文案只讲「删除标记」，因为清单本体是写成功的。
-      showStorageWarn(DEL_WARN_TEXT);
+      showStorageWarn(DEL_WARN_TEXT, 'del');
       return false;`,
     before: `      return false;`,
   },
@@ -341,8 +351,7 @@ const CASES = [
     name: '删除标记写入恢复后撤掉该横幅',
     after: `      if (delFailedAt) {
         delFailedAt = 0;
-        var w = $('storageWarn');
-        if (w && !w.hidden && w.textContent === DEL_WARN_TEXT) w.hidden = true;
+        clearStorageWarn('del');
       }`,
     before: `      /* 缺陷态：写成功也把警告留着 */`,
   },
@@ -465,6 +474,54 @@ const CASES = [
     after: `      toast(delta > 0 ? '已经是数据里最新的季度了' : '已经是数据里最早的季度了');
       return;`,
     before: `      return;`,
+  },
+  {
+    // 缺陷态：导入时无条件清零 deletedCorrupt，注释写「写不进就保持暂停」但代码没做到。
+    // 磁盘上 DEL_KEY 还是损坏内容、内存里却认定墓碑可用，
+    // 下次同步推空墓碑上去，别处删掉的条目全被拉回来。
+    name: '导入时墓碑损坏的解除以「真的写进去」为前提',
+    after: `          var delReset = false;
+          try {
+            localStorage.setItem(DEL_KEY, '{}');
+            delReset = localStorage.getItem(DEL_KEY) === '{}';
+          } catch (e2) { delReset = false; }
+          if (delReset) {`,
+    before: `          var delReset = true;
+          try {
+            localStorage.setItem(DEL_KEY, '{}');
+          } catch (e2) { /* 忽略 */ }
+          if (delReset) {`,
+  },
+  {
+    // 缺陷态：removeItem 失败被吞掉，之后无条件报「已断开」。
+    // 令牌其实还在磁盘上，刷新页面就自己连回来，而用户以为已经断开。
+    name: '断开同步失败时不说「已断开」',
+    after: `    try { localStorage.removeItem(GIST_KEY); } catch (e) { /* 下面统一回读判断 */ }
+    var stillThere = true;
+    try { stillThere = !!localStorage.getItem(GIST_KEY); } catch (e) { stillThere = true; }
+    if (stillThere) {`,
+    before: `    try { localStorage.removeItem(GIST_KEY); } catch (e) { /* 忽略 */ }
+    var stillThere = false;
+    if (stillThere) {`,
+  },
+  {
+    // 缺陷态：saveMine 只亮横幅、成功时不撤，用户腾出空间重试成功后
+    // 仍看到「改动暂不保存」，无法判断救回来没有。
+    name: '清单写入失败后成功时，失败横幅能收起',
+    after: `      clearStorageWarn('save');
+    } catch (e) {`,
+    before: `    } catch (e) {`,
+  },
+  {
+    // 缺陷态：读失败静默返回 []，界面说「还没有保存的视图」，
+    // 用户存一个新视图就把损坏但可抢救的原件整份覆盖。
+    // 注入方式要真的复现「覆盖」——第一版写成 `return true`（谎报成功但不写），
+    // 实测抓到的是 saidSaved，preserved 仍为 true，与注释描述的缺陷不是同一件事。
+    // 去掉整个只读保护，让 saveViews 无条件写入，才是原缺陷的真实形态。
+    name: '视图数据损坏时说明读失败且不覆盖原件',
+    after: `    if (viewsCorrupt) return false;
+    try { localStorage.setItem(VIEWS_KEY, JSON.stringify(arr.slice(0, VIEWS_MAX))); return true; }`,
+    before: `    try { localStorage.setItem(VIEWS_KEY, JSON.stringify(arr.slice(0, VIEWS_MAX))); return true; }`,
   },
 ];
 
