@@ -1,6 +1,6 @@
 {
   "name": "bangumi-anime-library",
-  "version": "1.6.52",
+  "version": "1.6.53",
   "private": true,
   "description": "本地优先的番剧浏览与追番清单，内置 Bangumi 1990–2026 季度数据",
   "license": "MIT",
@@ -20,7 +20,8 @@
     "fetch-data": "node scripts/fetch-bangumi.mjs",
     "gh-push": "node scripts/gh-push.mjs",
     "views": "node scripts/check-views.mjs",
-    "invariants": "node scripts/check-invariants.mjs"
+    "invariants": "node scripts/check-invariants.mjs",
+    "multi-tab": "node scripts/check-multi-tab.mjs"
   },
   "keywords": [
     "anime",
