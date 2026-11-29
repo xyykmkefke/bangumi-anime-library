@@ -70,18 +70,20 @@ function createCdp(ws) {
       events.push(msg);
     }
   };
-  const send = (method, params = {}) =>
+  const send = (method, params = {}, timeoutMs = 30000) =>
     new Promise((resolve, reject) => {
       const id = ++seq;
+      // 默认 30s 是按单条检查估算的；长随机跑要按步数放宽（见 RUN_TIMEOUT），
+      // 否则「跑得比你给自己的超时还久」会被当成产品失败
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error(`CDP ${method} 超时`));
-      }, 30000);
+      }, timeoutMs);
       pending.set(id, { resolve, reject, timer });
       ws.send(JSON.stringify({ id, method, params }));
     });
-  const evaluate = async (expression) => {
-    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  const evaluate = async (expression, timeoutMs) => {
+    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, timeoutMs);
     if (r.result && r.result.exceptionDetails) {
       throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 200));
     }
@@ -302,10 +304,20 @@ async function main() {
 
     for (const seed of SEEDS) {
       let parsed = { problems: ['未返回结果'], last: [] };
+      // 每步固定等 120ms（见 RUN），超时要随步数放宽；否则 300 步（36s）会撞上
+      // 30s 的默认超时，报出来的「执行失败 CDP 超时」看着像产品挂了，实际是工具自设的闹钟
+      const runTimeout = STEPS * 120 + 20000;
       try {
-        parsed = JSON.parse(await cdp.evaluate(RUN(seed, STEPS)));
+        parsed = JSON.parse(await cdp.evaluate(RUN(seed, STEPS), runTimeout));
       } catch (e) {
         parsed = { problems: ['执行失败 ' + e.message.slice(0, 80)], last: [] };
+        // 超时/异常时页面里的随机跑**还在继续**：不打断它，后面的检查会被它随机改动，
+        // 报出来的会是「刷新前后浏览状态不一致」这类假失败（实测 8×300 步时出现过一次
+        // y=1993 → y=1995，正是上一轮超时后遗留的循环还在点年份胶囊）。
+        // 重载一次把页内循环掐掉，再从干净的浏览状态继续。
+        await cdp.send('Page.reload');
+        await sleep(1200);
+        if (!await waitReady(cdp)) throw new Error('异常后重载等待就绪失败');
       }
       results.push({ seed, problems: parsed.problems || [], last: parsed.last || [] });
     }
@@ -325,7 +337,7 @@ async function main() {
     };
 
     for (const seed of SEEDS.slice(0, 2)) {
-      await cdp.evaluate(RUN(seed + 900, Math.min(STEPS, 30)));
+      await cdp.evaluate(RUN(seed + 900, Math.min(STEPS, 30)), Math.min(STEPS, 30) * 120 + 20000);
       const before = await stateFingerprint();
       await cdp.evaluate("history.replaceState(null, '', location.pathname + location.search); true");
       await cdp.send('Page.reload');
