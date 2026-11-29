@@ -84,9 +84,40 @@ for (let i = 0; i < 400; i += 1) {
 }
 const elapsed = Date.now() - t0;
 const total = (await evaluate('window.__searchProbe ? window.__searchProbe.data().length : 0')) || 0;
-const swv = (await evaluate(
-  '(async () => { try { const k = await caches.keys(); return k.filter(x => x.indexOf("yuc-anime-shell") >= 0).join(","); } catch (e) { return "?"; } })()',
-)) || '';
+
+// SW 缓存必须轮询等待：注册发生在 load 之后，install 里的 caches.open + addAll
+// 还要几百毫秒到一两秒。原先这里只读一次，数据加载快的时候（CDN 命中）会在
+// SW 装好之前就读完，于是健康站点被判成「未取到」——连续三次复现。
+// 这是在报一个假阴性，而这条信息正是用来确认「离线壳装上了没有」的。
+let swv = '';
+let swState = '';
+let loadInfo = '';
+for (let i = 0; i < 75; i += 1) {
+  const probe = (await evaluate(`(async () => {
+    let reg = 'none';
+    try {
+      const r = await navigator.serviceWorker.getRegistration();
+      reg = r ? (r.active ? 'active' : r.installing ? 'installing' : r.waiting ? 'waiting' : 'registered') : 'none';
+    } catch (e) { reg = 'err'; }
+    let keys = [];
+    try { keys = await caches.keys(); } catch (e) { keys = []; }
+    // 注册挂在 load 事件上：慢网下 load 可能十几秒才完成，此时「没缓存」是正常的，
+    // 把 readyState / loadEventEnd 一起报出来，读的人才知道该等还是该查。
+    const nav = (performance.getEntriesByType('navigation') || [])[0] || {};
+    return JSON.stringify({
+      reg,
+      keys: keys.filter((k) => k.indexOf('yuc-anime-shell') === 0),
+      ready: document.readyState,
+      loadEnd: nav.loadEventEnd ? Math.round(nav.loadEventEnd) : 0,
+    });
+  })()`)) || '{}';
+  const parsed = JSON.parse(probe);
+  swState = parsed.reg || '';
+  loadInfo = parsed.ready + (parsed.loadEnd ? ' / load ' + parsed.loadEnd + 'ms' : ' / load 未完成');
+  swv = (parsed.keys || []).join(',');
+  if (swv) break;
+  await sleep(200);
+}
 
 console.log('===== 线上冷启动 =====');
 console.log(`首屏卡片可交互 : ${ready}ms`);
@@ -94,7 +125,7 @@ console.log(`全库补齐完成   : ${full ? elapsed + 'ms' : '未就绪（超�
 console.log(`首屏卡片数     : ${cards}`);
 console.log(`全库条目数     : ${total}`);
 console.log(`页面版本       : ${ver || '(未取到)'}`);
-console.log(`SW 缓存        : ${swv || '(未取到)'}`);
+console.log(`SW 缓存        : ${swv || '✗ 15 秒内未出现（注册状态 ' + (swState || '未知') + '，' + (loadInfo || '加载状态未知') + '）'}`);
 
 try { await send('Browser.close'); } catch {}
 

@@ -139,6 +139,7 @@ expect(readme.includes('npm run check-loading'), 'README 已记录 check-loading
 expect(readme.includes('npm run views'), 'README 已记录 views 命令');
 expect(readme.includes('npm run invariants'), 'README 已记录 invariants 命令');
 expect(readme.includes('npm run multi-tab'), 'README 已记录 multi-tab 命令');
+expect(readme.includes('npm run cold-start'), 'README 已记录 cold-start 命令');
 
 // ---------- 5. Git / 标签 ----------
 const gitignore = read('.gitignore');

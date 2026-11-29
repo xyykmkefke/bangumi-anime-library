@@ -2,7 +2,7 @@
 
 本地优先的番剧浏览与追番清单。内置 Bangumi 1990–2026 年季度番剧数据，无需账号、无需后端，开箱即用。
 
-当前版本：**v1.6.54**
+当前版本：**v1.6.55**
 
 在线使用：<https://xyykmkefke.github.io/bangumi-anime-library/>
 
@@ -98,6 +98,7 @@ npm run check-loading # 加载期搜索行为（全库未就绪时不误报「�
 npm run views         # 视图一致性（网格/列表/看板/日历/分组 × 详情可达性）
 npm run invariants    # 状态不变量 + 刷新一致性（固定种子的随机交互序列，每 10 步核对一次）
 npm run multi-tab     # 跨标签页一致性 + 生命周期（两个真实标签；冻结 2.5s 再唤醒仍可用）
+npm run cold-start    # 线上冷启动（首屏可交互 / 全库补齐耗时 / SW 是否真的装好）
 npm run perf          # 性能基线（FCP / 首屏可交互 / 交互响应 / 弱网），超预算退出码 1
 npm run audit         # 对比度审计；加 -- --check 作为门禁
 npm run check-data    # 数据质量校验
@@ -121,6 +122,7 @@ npm run fetch-data    # 重新抓取数据
 
 ## 版本
 
+- v1.6.55：冷启动脚本把「SW 已装好」误报成「未取到」——`cold-start-online.mjs` 只用 `caches.keys()` 读一次，而 SW 注册挂在 `load` 之后、`install` 里的 `caches.open` 还要几百毫秒；数据加载快时（CDN 命中 1.4s）就在 SW 装好之前读完了，连续三次复现「SW 缓存（未取到）」。改为轮询 15s 并报出注册状态与 `readyState / loadEventEnd`（慢网下 `load` 没完成时「没缓存」是正常的，读的人要能区分）。顺带把该脚本注册为 `npm run cold-start`（此前只是仓库里的孤儿脚本），`doctor` 增加「README 必须记录该命令」
 - v1.6.54：内部质量（排查无缺陷）——把「冻结/唤醒」加进 `npm run multi-tab`：用 CDP 的 `Page.setWebLifecycleState` 把标签冻 2.5s 再唤醒（移动端切后台就是这条路，期间定时器与空闲回调全部挂起），断言全库加载状态、卡片数、详情弹窗都还正常。实测冻结前后都是 `{ready:true, cards:159}`、唤醒后详情可打开、无异常，`multi-tab` 6/6 → 8/8
 - v1.6.53：跨标签页机制补上真实场景验证——`verify` 里对「两个标签页的改动互相合并」只用合成事件测过（`dispatchEvent(new StorageEvent(...))`），而真实机制是浏览器只在**其他**文档派发 storage 事件，合成通过不代表真开两个标签也能通过。用两个真实 CDP 标签页实测：A 加卡片 → B 收到、B 改状态 → A 收到、两页清单最终一致且不再抖动，6/6。沉淀为 `npm run multi-tab`（`scripts/check-multi-tab.mjs`），`doctor` 增加「README 必须记录该命令」
 - v1.6.52：内部质量（排查无缺陷，性能也在预算内）——删掉文件里**被完全覆盖的第二套调色板**：`index.html` 开头有一块 v1.2 之前的 `:root`（12 个变量，`--bg: #0d0f14`），几百行后又被「v1.2 视觉改版」的 `:root` 全量重定义（`--bg: #0a0b0d`）。两块同优先级、后者胜，前者从未生效——但它会让人以为改那里能改配色。顺手删掉两条指向不存在元素的 `.cprog b` 规则。对比度审计与全部检查不变：verify 260/260、`views` 10/10、`invariants` 6/6、审计 0 不达标
