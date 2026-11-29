@@ -679,6 +679,14 @@ const CASES = [
     return '';
     return fullReady`,
   },
+  // ---- 第四十三轮（2026-11-30）：同步合并接受远期时间戳，条目被永久锁死 ----
+  {
+    name: '同步合并不接受远期时间戳（更新与加入时间都收拢）',
+    after: `      var futureCap = Date.now() + 864e5;
+      if (r.t > futureCap) r.t = futureCap;
+      if (r.u > futureCap) r.u = futureCap;`,
+    before: `      /* 缺陷态：远期时间戳原样收下 */`,
+  },
   {
     name: '全库未就绪时导入备份不跳过有效条目',
     after: `          if (fullReady && !byId.has(id)) { skipped += 1; return; }`,

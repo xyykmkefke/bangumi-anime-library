@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.67">
+<meta name="version" content="1.6.68">
 <style>
   * { box-sizing: border-box; }
 
@@ -2496,7 +2496,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.67</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.68</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -7468,6 +7468,14 @@
         ep: Math.max(0, Math.round(Number(it.ep) || 0)),
         u: Number(it.updatedAt) || Number(it.addedAt) || 0
       };
+      // 远期时间戳要收拢，判据与导入那条完全一致（`now + 1 天`）：
+      // 远端内容是人可编辑的（Gist 能手改、备份能手改、别的设备时钟也可能跑偏），
+      // 一个三千年后的 updatedAt 会让这条永远赢下合并——之后本地怎么改都盖不过它，
+      // 等于永久锁死；加入时间同理，会让「按加入时间」排序永远把它放第一。
+      // 导入端早就这么防了，同步合并是同一个入口的另一半。
+      var futureCap = Date.now() + 864e5;
+      if (r.t > futureCap) r.t = futureCap;
+      if (r.u > futureCap) r.u = futureCap;
       // 取远端与本地墓碑的较大者：若用 `||`，远端那条更旧的墓碑会短路掉本地更新的删除，
       // 使刚删掉的条目被判定为「删除早于远端修改」而复活（下方 6216 处的同类逻辑用的就是 max）
       var tomb = Math.max(Number(remoteDeleted[id]) || 0, Number(myDeleted[id]) || 0);

@@ -7232,6 +7232,43 @@ async function main() {
     } finally {
       await rm(dlDir, { recursive: true, force: true });
     }
+
+    // 同步合并不接受远期时间戳：远端（Gist / 别的设备 / 手改的备份）带着「三千年后」的
+    // updatedAt 进来时，如果不收拢，这条会永远赢下合并——之后本地怎么改都盖不过它。
+    // 导入那条路径早就按 now+1 天收拢了，这里验同步合并那一半（走真实的 storage 事件路径）。
+    const futureMerge = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const KEY = 'yuc_my_anime_v1';
+      const cur = JSON.parse(localStorage.getItem(KEY) || '{}');
+      const id = Object.keys(cur)[0];
+      if (!id) return JSON.stringify({ err: 'no-item' });
+      const now = Date.now();
+      // 「另一端」写下一个远期时间戳的两字段
+      const remote = JSON.parse(JSON.stringify(cur));
+      remote[id] = { s: 'done', t: now + 864e5 * 365 * 1000, ep: 3, u: now + 864e5 * 365 * 1000 };
+      localStorage.setItem(KEY, JSON.stringify(remote));
+      localStorage.setItem('yuc_deleted_v1', '{}');
+      window.dispatchEvent(new StorageEvent('storage', { key: KEY }));
+      await wait(400);
+      const after = JSON.parse(localStorage.getItem(KEY) || '{}')[id] || {};
+      const cap = now + 864e5 + 5000;
+      return JSON.stringify({
+        s: after.s, ep: after.ep,
+        u: after.u, t: after.t,
+        uCapped: after.u <= cap, tCapped: after.t <= cap,
+        sane: after.u > now - 864e5,
+      });
+    })()`).catch((e) => JSON.stringify({ err: e.message }));
+    let futureRes = {};
+    try { futureRes = JSON.parse(futureMerge); } catch {}
+    check(
+      '同步合并不接受远期时间戳（更新与加入时间都收拢）',
+      // ep 只要求是合法数字：合并会取 max(本地, 远端) 再按总话数收拢（这本就是 v1.6.45 的规则），
+      // 这条断言关心的是时间戳，不是进度值。
+      futureRes.s === 'done' && typeof futureRes.ep === 'number' && futureRes.ep >= 1 && futureRes.ep <= 3 &&
+      futureRes.uCapped === true && futureRes.tCapped === true && futureRes.sane === true,
+      futureMerge,
+    );
   } finally {
     try { ws?.close(); } catch {}
     killBrowserTree(child, profile);
