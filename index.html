@@ -2648,7 +2648,6 @@
   var HIST_KEY = 'yuc_search_hist_v1';
   var BACKUP_KEY = 'yuc_backup_v1';
   var DIRTY_KEY = 'yuc_dirty_v1';
-  var WARN_KEY = 'yuc_backup_warn_v1';
   var DEL_KEY = 'yuc_deleted_v1';
   var SETTINGS_KEY = 'yuc_settings_v1';
   var SETTINGS_DEFAULT = { font: 'md', density: 'std', motion: 'system' };
@@ -3131,17 +3130,13 @@
     var n = dirtyCount() + 1;
     try {
       localStorage.setItem(DIRTY_KEY, String(n));
-    } catch (e) {
-      return;
-    }
-    if (n < DIRTY_WARN) return;
-    // 同一天只提醒一次，避免每次操作都弹提示
-    var today = new Date().toDateString();
-    try {
-      if (localStorage.getItem(WARN_KEY) === today) return;
-      localStorage.setItem(WARN_KEY, today);
-    } catch (e) { /* 忽略存储失败 */ }
-    toast('已有 ' + n + ' 处改动，建议导出一次备份', null, { quiet: true });
+    } catch (e) { /* 计数写不进就算了，提示仍由 #backupHint 承担 */ }
+    // 这里原来还有一条「已有 N 处改动，建议导出一次备份」的每日提示，已删除：
+    // bumpDirty 是在 saveMine 里调的，而调用方紧接着就会弹自己的成功提示
+    // （「已加入我的番剧：…」），单例 toast 当场把它覆盖——实测第 60ms 读到的
+    // 就是成功提示，用户从未看到过这条；它还顺手把「当天已提醒」写进了存储，
+    // 等于把每日额度白白用掉。真正承担提醒的是常驻的 #backupHint
+    // （「有 N 处改动待备份」），那条一直在、且不抢占任何提示。
   }
 
   // ---- URL hash 状态：刷新、分享后都能还原筛选条件 ----
