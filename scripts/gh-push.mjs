@@ -252,4 +252,18 @@ if (NO_TAG) {
     }
     console.log(`标签 ${TAG} 已存在且指向 ${commit.sha.slice(0, 7)}，视为成功`);
   }
+  // 远端标签建好了，本地也要有：smoke 会比对「本地 tag 与远端 tag 指向同一提交」，
+  // 少了本地那条，发布后的第一轮 smoke 必然 14/15（实测 v1.6.67 就是这样），
+  // 而报错给的下一步是 `git fetch --tags`——本机 HTTPS 不通，这句提示根本执行不了。
+  // 远端提交对象通常就在本地（上面刚更新过 origin/main），直接打本地注释标签即可；
+  // 对象确实没取回时只说一句，不阻断发布。
+  try {
+    execFileSync('git', ['cat-file', '-t', commit.sha], { cwd: ROOT, stdio: 'ignore' });
+    if (!execFileSync('git', ['tag', '--list', TAG], { cwd: ROOT, encoding: 'utf8' }).trim()) {
+      execFileSync('git', ['tag', '-a', TAG, commit.sha, '-m', TAG], { cwd: ROOT, stdio: 'ignore' });
+      console.log('已创建本地标签', TAG);
+    }
+  } catch (e) {
+    console.log(`本地标签未创建（提交对象不在本地）：请在有网络的机器上 git fetch --tags，或等下次推送时补上`);
+  }
 }
