@@ -1008,21 +1008,35 @@ async function main() {
     const prefsRaw = await cdp.evaluate("localStorage.getItem('yuc_prefs_v1')");
     check('筛选偏好已写入本地存储', /"y":"2024"/.test(String(prefsRaw)) && /"s":"1"/.test(String(prefsRaw)), String(prefsRaw));
 
+    // 取样要和比对同一时刻：periodCards 是几步之前读的，中间还切过视图/回网格，
+    // 若期间有任何一次重渲染改了条数（实测有一条 run 在这里差了 1 张），
+    // 比对就永远不相等，看起来像「偏好没恢复」。重载前现读一次，比的是同一份状态。
+    const periodCardsNow = await cdp.evaluate("document.querySelectorAll('.card').length");
     await cdp.evaluate("history.replaceState(null, '', location.pathname + location.search); true");
     await cdp.send('Page.reload');
     let prefsState = '';
+    let prefsDiag = '';
     for (let i = 0; i < 40; i += 1) {
       try {
-        prefsState = await cdp.evaluate(`(() => {
+        const snap = await cdp.evaluate(`(() => {
           const y = [...document.querySelectorAll('#years .pill')].find((b) => b.classList.contains('active'));
           const s = [...document.querySelectorAll('#seasons .pill')].find((b) => b.classList.contains('active'));
-          return document.querySelectorAll('.card').length + '|' + (y ? y.dataset.year : '') + '|' + (s ? s.dataset.season : '');
+          return JSON.stringify({
+            cards: document.querySelectorAll('.card').length,
+            y: y ? y.dataset.year : '',
+            s: s ? s.dataset.season : '',
+            ready: window.__FULL_DATA_READY === true,
+          });
         })()`);
-        if (prefsState === periodCards + '|2024|1') break;
+        const st = JSON.parse(snap);
+        prefsState = st.cards + '|' + st.y + '|' + st.s;
+        // 诊断信息随判定一起带上：真出现不一致时能直接看出是「数据还没到」还是「偏好没恢复」
+        prefsDiag = 'ready=' + st.ready + ' cards=' + st.cards + ' 期望=' + periodCardsNow + '|2024|1';
+        if (prefsState === periodCardsNow + '|2024|1') break;
       } catch {}
       await sleep(250);
     }
-    check('无 hash 打开时沿用上次筛选', prefsState === periodCards + '|2024|1', prefsState);
+    check('无 hash 打开时沿用上次筛选', prefsState === periodCardsNow + '|2024|1', prefsState + '（' + prefsDiag + '）');
 
     // 搜索词也是浏览状态的一部分：hash 里一直写着它、applyStateMap 也会读它，
     // 但 savePrefs 曾经漏掉这个字段——于是「带 hash 刷新」能恢复搜索，
