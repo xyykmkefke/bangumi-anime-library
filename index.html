@@ -7522,6 +7522,11 @@
     Object.keys(remoteDeleted).forEach(function (id) {
       if (!/^\d+$/.test(id)) return;
       var ts = Number(remoteDeleted[id]) || 0;
+      // 远期墓碑一律不采信，判据与导入端完全一致（超过 now + 1 天就当坏数据丢掉）：
+      // 远端内容的可编辑性这里和 `u`/`t` 是同一条理由，但后果更重——墓碑是「永久删除」的
+      // 凭证，一个三千年后的墓碑会立刻删掉本地条目、并以同样的远期值写进本地墓碑，
+      // 之后用户再怎么加入都会被下一次合并删掉，等于永久删不掉也加不回来。
+      if (ts > Date.now() + 864e5) return;
       var maxTs = Math.max(ts, Number(myDeleted[id]) || 0);
       if (!maxTs) return;
       var l = myMap[id];

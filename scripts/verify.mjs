@@ -7323,6 +7323,51 @@ async function main() {
       joinedYear,
     );
     await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_deleted_v1'); true");
+
+    // 远端的远期墓碑：墓碑是「永久删除」的凭证，一个三千年后的墓碑会删掉本地条目、
+    // 并以同样的远期值写进本地墓碑——之后用户再怎么加入都会被下一次合并删掉。
+    // 导入端早就有「超过 now+1 天就当坏数据丢掉」，同步合并这一半这里补齐。
+    // 先重载一次：上面几条用例直接改过 localStorage，页面内存里的清单与磁盘已经分叉，
+    // 此时点「加入」可能点到一条「内存里已有」的卡而变成移出。
+    await cdp.send('Page.reload');
+    for (let i = 0; i < 120; i += 1) {
+      if (await cdp.evaluate('window.__FULL_DATA_READY === true').catch(() => false)) break;
+      await sleep(200);
+    }
+    const futureTomb = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const KEY = 'yuc_my_anime_v1';
+      const all = document.querySelector('.tab[data-tab="all"]');
+      if (all) all.click();
+      await wait(200);
+      let card = document.querySelector('#grid .card [data-act="toggle"]');
+      for (let i = 0; i < 40 && !card; i += 1) { await wait(100); card = document.querySelector('#grid .card [data-act="toggle"]'); }
+      if (!card) return JSON.stringify({ err: 'no-card' });
+      card.click();
+      await wait(300);
+      const id = Object.keys(JSON.parse(localStorage.getItem(KEY) || '{}'))[0];
+      if (!id) return JSON.stringify({ err: 'not-added' });
+      // 另一端送来一个三千年后的墓碑
+      localStorage.setItem('yuc_deleted_v1', JSON.stringify({ [id]: Date.now() + 864e5 * 365 * 1000 }));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'yuc_deleted_v1' }));
+      await wait(400);
+      const map = JSON.parse(localStorage.getItem(KEY) || '{}');
+      const tomb = JSON.parse(localStorage.getItem('yuc_deleted_v1') || '{}');
+      return JSON.stringify({
+        id,
+        stillThere: !!map[id],
+        tombStored: tomb[id] || null,
+        tombCapped: !tomb[id] || tomb[id] <= Date.now() + 864e5 + 5000,
+      });
+    })()`).catch((e) => JSON.stringify({ err: e.message }));
+    let tombRes = {};
+    try { tombRes = JSON.parse(futureTomb); } catch {}
+    check(
+      '远端的远期墓碑不采信（本地条目不因此被删）',
+      !!tombRes.id && tombRes.stillThere === true && tombRes.tombCapped === true,
+      futureTomb,
+    );
+    await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_deleted_v1'); true");
   } finally {
     try { ws?.close(); } catch {}
     killBrowserTree(child, profile);
