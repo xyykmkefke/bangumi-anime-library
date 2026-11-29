@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.59">
+<meta name="version" content="1.6.60">
 <style>
   * { box-sizing: border-box; }
 
@@ -2496,7 +2496,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.59</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.60</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -7439,7 +7439,9 @@
       return Promise.resolve(false);
     }
     var epoch = cfgEpoch;
-    cfg.__epoch = epoch;
+    // 世代号是运行时状态，用不可枚举属性挂上去：以前用普通赋值，它会被
+    // JSON.stringify 一并写进 yuc_gist_v1，配置里凭空多出一个 __epoch 字段
+    Object.defineProperty(cfg, '__epoch', { value: epoch, writable: true, configurable: true, enumerable: false });
     syncBusy = true;
     setSyncStatus('同步中…', '');
     return gistPull(cfg).then(function (remote) {
@@ -7501,6 +7503,10 @@
       return;
     }
     var cfg = loadSyncCfg();
+    // 改令牌 / 改 Gist 也是「换了一代」：在途的那一轮回来时若照旧回写，
+    // 会把用户刚保存的新配置整份覆盖成旧的（连同 lastSync），于是新令牌从未被用过，
+    // 界面却显示「已同步」。世代号只保护了「断开」，这条路径同样需要它。
+    if (cfg.token !== token || (cfg.gistId || '') !== gistId) cfgEpoch += 1;
     cfg.token = token;
     cfg.gistId = gistId;
     // 先落盘再同步：配置写不进去时同步即便成功，刷新后令牌也会丢，

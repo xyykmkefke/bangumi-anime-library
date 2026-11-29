@@ -4195,6 +4195,68 @@ async function main() {
     check('断开同步后在途请求不把 Token 写回', epochOut.stillClear && !epochOut.leaked, epochOut);
     await cdp.evaluate("localStorage.removeItem('yuc_gist_v1')");
 
+    // 同步在途时改写令牌：在途请求不得把旧配置写回磁盘。
+    // 世代号原先只在「断开」时递增；改令牌/换 Gist 走的是同一条回写路径，
+    // 旧配置（含旧令牌）会在在途同步完成时整份覆盖刚保存的新配置，
+    // 于是新令牌从未被使用，而界面显示「已同步」。
+    const cfgSwap = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+        window.__probeTok = [];
+        const orig = window.fetch;
+        window.fetch = (url, opts) => {
+          const u = String(url);
+          if (u.indexOf('api.github.com') >= 0) {
+            const h = (opts && opts.headers) || {};
+            window.__probeTok.push(String(h.Authorization || h.authorization || '').replace('Bearer ', ''));
+            // 回显请求里的 gist id：真实 Gist 的 GET 一定返回自己的 id，
+            // 若固定返回一个别的 id，应用会「合法地」采纳它，断言就分不清
+            // 「换配置没生效」和「采纳了服务端返回的 id」
+            const gm = u.match(/\\/gists\\/([^/?#]+)/);
+            const gid = gm ? gm[1] : 'created';
+            // 故意拖慢：让「改写令牌」发生在拉取仍在途的时候
+            return new Promise((resolve) => setTimeout(() => resolve({
+              ok: true, status: 200,
+              json: async () => ({ id: gid, updated_at: '2020-01-01T00:00:00Z',
+                files: { 'yuc-anime-list.json': { content: '{"items":[],"deleted":{}}' } } }),
+              text: async () => '{"items":[],"deleted":{}}',
+              headers: { get: () => null }
+            }), 1500));
+          }
+          return orig(url, opts);
+        };
+        localStorage.setItem('yuc_gist_v1', JSON.stringify({ token: 'ghp_old_tok', gistId: 'g1' }));
+      })();`,
+    });
+    const cfgSwapId = cfgSwap.result.identifier;
+    await cdp.send('Page.reload');
+    // 启动后 1.2s 才发起首次同步；等到 2s 确保请求已在途
+    await sleep(2000);
+    const cfgSwapOut = await cdp.evaluate(`(async () => {
+      document.getElementById('syncBtn').click();
+      document.getElementById('gistToken').value = 'ghp_new_tok';
+      document.getElementById('gistId').value = 'g2';
+      document.getElementById('syncNowBtn').click();
+      const savedNow = JSON.parse(localStorage.getItem('yuc_gist_v1') || '{}');
+      await new Promise((r) => setTimeout(r, 7000));
+      const stored = JSON.parse(localStorage.getItem('yuc_gist_v1') || '{}');
+      return JSON.stringify({
+        saved: savedNow.token + '/' + savedNow.gistId,
+        token: stored.token, gistId: stored.gistId,
+        hasEpoch: Object.prototype.hasOwnProperty.call(stored, '__epoch'),
+        tokens: window.__probeTok || [],
+        status: document.getElementById('syncStatus').textContent,
+      });
+    })()`);
+    const cfgSwapParsed = JSON.parse(cfgSwapOut);
+    check('同步在途时改写令牌不被旧配置写回',
+      cfgSwapParsed.saved === 'ghp_new_tok/g2' &&
+      cfgSwapParsed.token === 'ghp_new_tok' && cfgSwapParsed.gistId === 'g2' &&
+      cfgSwapParsed.tokens.indexOf('ghp_new_tok') >= 0,
+      cfgSwapOut);
+    check('同步世代号不写进配置存储', cfgSwapParsed.hasEpoch === false, cfgSwapOut);
+    try { await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: cfgSwapId }); } catch (e) { /* 已移除 */ }
+    await cdp.evaluate("localStorage.removeItem('yuc_gist_v1')");
+
     // 冷启动深链：首屏轻量数据只有最近一年，指向旧番的 d 参数应在全库补齐后打开
     await cdp.evaluate("localStorage.removeItem('yuc_gist_v1')");
     // 从构建产物里取一个确定不在首屏年份内的旧番，避免依赖页面当前加载阶段

@@ -2,7 +2,7 @@
 
 本地优先的番剧浏览与追番清单。内置 Bangumi 1990–2026 年季度番剧数据，无需账号、无需后端，开箱即用。
 
-当前版本：**v1.6.59**
+当前版本：**v1.6.60**
 
 在线使用：<https://xyykmkefke.github.io/bangumi-anime-library/>
 
@@ -122,6 +122,7 @@ npm run fetch-data    # 重新抓取数据
 
 ## 版本
 
+- v1.6.60：同步在途时改令牌不再被旧配置覆盖——世代号（`cfgEpoch`）原先只在「断开同步」时递增，而改令牌 / 换 Gist 走的是同一条回写路径：在途那一轮回来时会把刚保存的新配置整份写回成旧的（含 `lastSync`），于是新令牌从未被使用、排队的那一轮也从磁盘读到旧令牌，界面却显示「已同步」。现在改配置同样递增世代号；顺手把运行时世代号 `__epoch` 改成不可枚举属性，不再被 `JSON.stringify` 写进配置存储。验收新增 2 项（263/263）
 - v1.6.59：无效深链不再常驻地址栏——`#d=` 指向库中不存在的条目时，以前「全库已就绪」这条路径会让 `pendingDetail` 永远挂着：详情不打开，`d=` 却每次改筛选、切主题都被写回地址栏，从该页分享出去的链接永远打不开，也没有任何提示。现在两条路径（首屏 → 全库补齐、全库已就绪时的 hashchange）统一经 `setPendingDetail` 结算：能等就等，等不到就判定「不存在」——摘掉 `d=` 并提示「该番剧不在库中」。验收新增 1 项（261/261）
 - v1.6.58：环境变量也纳入校验——`VERIFY_TIMEOUT_MS=8m`（拼错单位）会让 `Number()` 得到 NaN，`setTimeout(fn, NaN)` 按 1ms 处理，**验收看门狗在 0.28 秒触发、0 项就死**；`END_YEAR=2027x` 会让排期循环一个季度都不生成，崩在 `Cannot read properties of undefined (reading 'start')`。新增 `envNumber` / `envBool` / `envChromePath` 三个校验（非法值一律退出码 2 并说明取值范围），并给 `fetch-data` 加「0 个季度就中止」的明确报错；`CHROME_PATH` 指错时不再静默换浏览器。实测四类错值全部退出码 2，合法值行为不变
 - v1.6.57：所有工具脚本改为**拒绝未知开关**——此前每个脚本都用 `process.argv.includes('--strict')` 这种写法，拼错等于「没传」：`npm run doctor -- --stric` 会安静地跑**非严格**版本并退出 0，`fetch-data -- --dryrun` 会**真的写数据**，`gh-push --dryrun` 会真的推送。新增 `scripts/args.mjs`（`assertFlags`），9 个脚本在读取参数前统一校验：未识别开关或多余位置参数直接退出码 2 并列出可用开关；`gh-push --from <ref>` 这种「开关 + 取值」写法用 `consumeNext` 放行

@@ -641,6 +641,17 @@ const CASES = [
         if (wanted && byId.has(wanted)) openDetail(wanted);
         else closeDetail();`,
   },
+  // ---- 第三十三轮（2026-11-29）：同步在途时改令牌，旧配置把新配置整份写回 ----
+  {
+    name: '同步在途时改写令牌不被旧配置写回',
+    after: `    if (cfg.token !== token || (cfg.gistId || '') !== gistId) cfgEpoch += 1;`,
+    before: `    /* 缺陷态：改令牌不递增世代号，在途回写会把新配置覆盖成旧的 */`,
+  },
+  {
+    name: '同步世代号不写进配置存储',
+    after: `    Object.defineProperty(cfg, '__epoch', { value: epoch, writable: true, configurable: true, enumerable: false });`,
+    before: `    cfg.__epoch = epoch;`,
+  },
 ];
 
 function run(cmd, args, opts = {}) {
