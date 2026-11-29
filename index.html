@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.61">
+<meta name="version" content="1.6.62">
 <style>
   * { box-sizing: border-box; }
 
@@ -2496,7 +2496,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.61</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.62</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -7172,10 +7172,30 @@
   function parsePayload(text) {
     try {
       var p = JSON.parse(String(text || '{}'));
-      return p && typeof p === 'object' ? p : null;
+      return p && typeof p === 'object' && !Array.isArray(p) ? p : null;
     } catch (e) {
       return null;
     }
+  }
+
+  // 远端文件存在却读不懂时，绝不能按「远端为空」继续推——那会把对方的内容整份覆盖，
+  // 而且界面显示「已同步」，谁都看不出数据被换掉了。空文件是例外：那确实是「没有数据」。
+  // 两种读不懂分开说：JSON 坏了（多半是手工改错/上传截断）与根本不是本应用的文件。
+  function parseRemotePayload(text) {
+    var raw = String(text == null ? '' : text);
+    if (!raw.trim()) return null;
+    var parsed = parsePayload(raw);
+    if (!parsed) {
+      var bad = new Error('远端 Gist 内容无法解析，已暂停同步以免覆盖（可在 Gist 历史版本里找回）');
+      bad.code = 'REMOTE_INVALID';
+      throw bad;
+    }
+    if (!Array.isArray(parsed.items) && !(parsed.deleted && typeof parsed.deleted === 'object')) {
+      var foreign = new Error('远端 Gist 不是本应用的同步文件，已暂停同步以免覆盖');
+      foreign.code = 'REMOTE_INVALID';
+      throw foreign;
+    }
+    return parsed;
   }
 
   // 统一给外部请求加超时，避免网络卡住时同步一直停留在「同步中」
@@ -7250,9 +7270,9 @@
             if (!r.ok) throw new Error('读取 Gist 内容失败');
             return r.text();
           })
-          .then(parsePayload);
+          .then(parseRemotePayload);
       }
-      return parsePayload(file.content);
+      return parseRemotePayload(file.content);
     }).catch(function (err) {
       // 只有「本来就没有 Gist ID」才自动创建。已有 ID 却收到 404，
       // 可能是 ID 写错、Token 属于别的账号、或 Gist 真被删掉——三种情况 GitHub 都返 404，

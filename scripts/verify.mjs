@@ -4227,6 +4227,61 @@ async function main() {
     try { await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: cfgSwapId }); } catch (e) { /* 已移除 */ }
     await cdp.evaluate("localStorage.removeItem('yuc_gist_v1')");
 
+    // 远端同步文件读不懂时，不能按「远端为空」继续推：那会把对方的内容整份覆盖，
+    // 还报「已同步」。两种读不懂（坏 JSON / 不是本应用的文件）都要停下来说清楚；
+    // 空文件是例外——那确实是「没有数据」，首次写入要照常成功。
+    const remoteBad = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+        window.__probeNet = [];
+        const mode = localStorage.getItem('__probe_remote') || 'garbage';
+        const content = mode === 'garbage' ? '{broken json'
+          : (mode === 'empty' ? '' : '{"items":[],"deleted":{}}');
+        const orig = window.fetch;
+        window.fetch = (url, opts) => {
+          const u = String(url);
+          if (u.indexOf('api.github.com') >= 0) {
+            const method = (opts && opts.method) || 'GET';
+            window.__probeNet.push(method);
+            if (method === 'GET') {
+              return Promise.resolve({ ok: true, status: 200,
+                json: async () => ({ id: 'abc', updated_at: '2020-01-01T00:00:00Z',
+                  files: { 'yuc-anime-list.json': { content } } }),
+                text: async () => content, headers: { get: () => null } });
+            }
+            return Promise.resolve({ ok: true, status: 200,
+              json: async () => ({ id: 'abc', updated_at: new Date().toISOString() }),
+              text: async () => '{}', headers: { get: () => null } });
+          }
+          return orig(url, opts);
+        };
+        localStorage.setItem('yuc_gist_v1', JSON.stringify({ token: 'ghp_probe', gistId: 'abc' }));
+      })();`,
+    });
+    const remoteBadId = remoteBad.result.identifier;
+    await cdp.send('Page.reload');
+    await sleep(2600);
+    const remoteBadOut = await cdp.evaluate(`JSON.stringify({
+      status: document.getElementById('syncStatus').textContent,
+      patched: (window.__probeNet || []).filter(function (m) { return m === 'PATCH'; }).length,
+      net: window.__probeNet || []
+    })`);
+    const badParsed = JSON.parse(remoteBadOut);
+    check('远端同步文件损坏时不覆盖远端',
+      /无法解析/.test(badParsed.status) && badParsed.patched === 0, remoteBadOut);
+
+    await cdp.evaluate("localStorage.setItem('__probe_remote', 'empty')");
+    await cdp.send('Page.reload');
+    await sleep(2600);
+    const remoteEmptyOut = await cdp.evaluate(`JSON.stringify({
+      status: document.getElementById('syncStatus').textContent,
+      patched: (window.__probeNet || []).filter(function (m) { return m === 'PATCH'; }).length
+    })`);
+    const emptyParsed = JSON.parse(remoteEmptyOut);
+    check('远端同步文件为空时仍可首次写入',
+      /^已同步/.test(emptyParsed.status) && emptyParsed.patched >= 1, remoteEmptyOut);
+    try { await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: remoteBadId }); } catch (e) { /* 已移除 */ }
+    await cdp.evaluate("localStorage.removeItem('yuc_gist_v1'); localStorage.removeItem('__probe_remote')");
+
     // 冷启动深链：首屏轻量数据只有最近一年，指向旧番的 d 参数应在全库补齐后打开
     await cdp.evaluate("localStorage.removeItem('yuc_gist_v1')");
     // 从构建产物里取一个确定不在首屏年份内的旧番，避免依赖页面当前加载阶段

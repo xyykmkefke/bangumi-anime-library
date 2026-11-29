@@ -652,6 +652,12 @@ const CASES = [
     after: `    Object.defineProperty(cfg, '__epoch', { value: epoch, writable: true, configurable: true, enumerable: false });`,
     before: `    cfg.__epoch = epoch;`,
   },
+  // ---- 第三十五轮（2026-11-29）：远端同步文件读不懂时按「空」处理，把对方内容整份覆盖 ----
+  {
+    name: '远端同步文件损坏时不覆盖远端',
+    after: `      return parseRemotePayload(file.content);`,
+    before: `      return parsePayload(file.content);`,
+  },
 ];
 
 function run(cmd, args, opts = {}) {
