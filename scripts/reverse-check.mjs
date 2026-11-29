@@ -15,6 +15,7 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertFlags } from './args.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HTML = path.join(ROOT, 'index.html');
@@ -678,20 +679,11 @@ async function main() {
   // --only=关键词 只跑名称包含该关键词的 case：单条排查时不必等整套 16 分钟
   // 支持逗号分隔多个关键词（--only=A,B），方便按批次反向验证而不用开并行
   // ——每个 case 都会改写 index.html，并行必然互相踩踏。
+  // 关键词里有空格时 shell 会把它拆成多个参数（`--only=无 hash 打开时` → `--only=无`
+  // + 两个位置参数），assertFlags 会把多余参数当错误直接拒绝，不按前缀猜。
+  assertFlags({ prefixes: ['--only='] });
   const onlyArg = process.argv.find((a) => a.indexOf('--only=') === 0);
   const only = onlyArg ? onlyArg.slice('--only='.length) : '';
-  // 关键词里有空格时，shell 会把 `--only=无 hash 打开时` 拆成三个参数：
-  // 脚本只看到 `--only=无`，于是「无」匹配到四条用例并挨个改写 index.html 跑一遍。
-  // 没有人会察觉——输出看着正常，只是跑的不是你以为的那条。
-  // 所以只要出现不以 -- 开头的多余参数，就直接报错，别猜用户想跑哪些。
-  const stray = process.argv.slice(2).filter((a) => a.charAt(0) !== '-');
-  if (stray.length) {
-    console.error('[reverse-check] 参数被空格拆开了：' + stray.join(' | '));
-    console.error('  用法：node scripts/reverse-check.mjs "--only=关键词 可含空格"');
-    console.error('  提示：带空格的 --only= 必须整体加引号，否则脚本只收到第一个词。');
-    process.exitCode = 2;
-    return;
-  }
   const keys = only ? only.split(',').map((s) => s.trim()).filter(Boolean) : [];
   const cases = keys.length
     ? CASES.filter((c) => keys.some((k) => c.name.indexOf(k) >= 0))

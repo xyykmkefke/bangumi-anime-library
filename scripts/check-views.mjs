@@ -14,7 +14,11 @@ import { existsSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
+import { assertFlags } from './args.mjs';
 
+
+// 这个工具不接受任何开关：拼错的参数会被直接拒绝（见 scripts/args.mjs）
+assertFlags({});
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PORT = 8804;
 const CDP_PORT = 9350;

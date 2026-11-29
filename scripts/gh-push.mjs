@@ -10,7 +10,11 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { assertFlags } from './args.mjs';
 
+
+// 参数校验先于一切：拼错的开关不能被当成「没传」（见 scripts/args.mjs）
+assertFlags({ flags: ['--no-tag', '--dry-run'], prefixes: ['--from=', '--message='], consumeNext: ['--from', '--message', '-m'] });
 const REPO = 'xyykmkefke/bangumi-anime-library';
 // 相对定位仓库根目录，不再硬编码绝对路径（迁移前后均可运行）
 const ROOT = path.resolve(import.meta.dirname, '..');

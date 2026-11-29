@@ -4,7 +4,11 @@
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import { assertFlags } from './args.mjs';
 
+
+// 这个工具不接受任何开关：拼错的参数会被直接拒绝（见 scripts/args.mjs）
+assertFlags({});
 const ROOT = path.resolve(import.meta.dirname, '..');
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const version = pkg.version;

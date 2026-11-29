@@ -9,7 +9,11 @@ import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
+import { assertFlags } from './args.mjs';
 
+
+// 参数校验先于一切：拼错的开关不能被当成「没传」（见 scripts/args.mjs）
+assertFlags({ flags: ['--json'] });
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PORT = 8795;
 const CDP_PORT = 9341;

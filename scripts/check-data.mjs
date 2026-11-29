@@ -4,8 +4,12 @@
 
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { assertFlags } from './args.mjs';
 import { GENRES } from './genres.mjs';
 
+
+// 参数校验先于一切：拼错的开关不能被当成「没传」（见 scripts/args.mjs）
+assertFlags({});
 const ROOT = path.resolve(import.meta.dirname, '..');
 const raw = await readFile(path.join(ROOT, 'data', 'anime-data.js'), 'utf8');
 const match = raw.match(/window\.ANIME_DATA\s*=\s*(\[[\s\S]*\]);?/);

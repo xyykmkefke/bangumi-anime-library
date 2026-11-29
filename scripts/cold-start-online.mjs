@@ -5,7 +5,11 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { assertFlags } from './args.mjs';
 
+
+// 这个工具不接受任何开关：拼错的参数会被直接拒绝（见 scripts/args.mjs）
+assertFlags({});
 const TARGET = 'https://xyykmkefke.github.io/bangumi-anime-library/';
 const PORT = 9611;
 

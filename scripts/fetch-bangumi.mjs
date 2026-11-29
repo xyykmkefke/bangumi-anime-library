@@ -5,6 +5,7 @@
 
 import { mkdir, writeFile, readFile, access } from 'node:fs/promises';
 import path from 'node:path';
+import { assertFlags } from './args.mjs';
 import { buildLite } from './build-lite.mjs';
 import { initials } from './build-pinyin.mjs';
 import { genreIdsFromNames, rawTagNames } from './genres.mjs';
@@ -13,6 +14,9 @@ import { genreIdsFromNames, rawTagNames } from './genres.mjs';
 // 兼容同样 /v0/search/subjects 协议的替代镜像，无需改代码：
 //   BGM_API_BASE=https://<备用镜像> npm run fetch-data
 // 注意：api.bgm.tv 官方接口协议/限流不同，不能直接用；切换前先确认返回结构兼容。
+
+// 参数校验先于一切：拼错的开关不能被当成「没传」（见 scripts/args.mjs）
+assertFlags({ flags: ['--refresh', '--dry-run'] });
 const BASE = (process.env.BGM_API_BASE || 'https://bgmapi.anibt.net').replace(/\/+$/, '');
 const START_YEAR = 1990;
 // 下次季度刷新可用 END_YEAR=2027 覆盖，无需改代码

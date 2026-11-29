@@ -2,7 +2,7 @@
 
 本地优先的番剧浏览与追番清单。内置 Bangumi 1990–2026 年季度番剧数据，无需账号、无需后端，开箱即用。
 
-当前版本：**v1.6.56**
+当前版本：**v1.6.57**
 
 在线使用：<https://xyykmkefke.github.io/bangumi-anime-library/>
 
@@ -122,6 +122,7 @@ npm run fetch-data    # 重新抓取数据
 
 ## 版本
 
+- v1.6.57：所有工具脚本改为**拒绝未知开关**——此前每个脚本都用 `process.argv.includes('--strict')` 这种写法，拼错等于「没传」：`npm run doctor -- --stric` 会安静地跑**非严格**版本并退出 0，`fetch-data -- --dryrun` 会**真的写数据**，`gh-push --dryrun` 会真的推送。新增 `scripts/args.mjs`（`assertFlags`），9 个脚本在读取参数前统一校验：未识别开关或多余位置参数直接退出码 2 并列出可用开关；`gh-push --from <ref>` 这种「开关 + 取值」写法用 `consumeNext` 放行
 - v1.6.56：`reverse-check --only` 带空格时会被 shell 拆开，脚本只收到第一个词——实测 `--only=无 hash 打开时` 被解析成 `无`，**默默匹配到四条用例并挨个改写 index.html 跑了一遍**，输出看着正常，只是跑的不是你以为的那条。改为检测到不以 `--` 开头的多余参数即报错退出（退出码 2）并提示整个 `--only=…` 要加引号，不再猜用户想跑哪些
 - v1.6.55：冷启动脚本把「SW 已装好」误报成「未取到」——`cold-start-online.mjs` 只用 `caches.keys()` 读一次，而 SW 注册挂在 `load` 之后、`install` 里的 `caches.open` 还要几百毫秒；数据加载快时（CDN 命中 1.4s）就在 SW 装好之前读完了，连续三次复现「SW 缓存（未取到）」。改为轮询 15s 并报出注册状态与 `readyState / loadEventEnd`（慢网下 `load` 没完成时「没缓存」是正常的，读的人要能区分）。顺带把该脚本注册为 `npm run cold-start`（此前只是仓库里的孤儿脚本），`doctor` 增加「README 必须记录该命令」
 - v1.6.54：内部质量（排查无缺陷）——把「冻结/唤醒」加进 `npm run multi-tab`：用 CDP 的 `Page.setWebLifecycleState` 把标签冻 2.5s 再唤醒（移动端切后台就是这条路，期间定时器与空闲回调全部挂起），断言全库加载状态、卡片数、详情弹窗都还正常。实测冻结前后都是 `{ready:true, cards:159}`、唤醒后详情可打开、无异常，`multi-tab` 6/6 → 8/8
