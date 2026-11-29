@@ -6758,6 +6758,40 @@ async function main() {
     })()`);
     check('跨年备份提示带年份', backupHint === 'shown|上次备份 2024/12/30', backupHint);
 
+    // 「≥5 处 → 提示待备份」那半段前文已覆盖（累计改动后提示备份）；这里补**归零**那半段：
+    // 导出后 `markBackup` 必须清掉计数，提示回到「上次备份…」——否则用户按提示导出了，
+    // 提示还挂着「有 N 处改动待备份」，看起来像导出没生效，下一步多半是再导一次。
+    const dirtyReset = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const bump = async () => {
+        document.querySelector('.tab[data-tab="all"]').click();
+        await wait(120);
+      };
+      const el = () => document.getElementById('backupHint');
+      localStorage.setItem('yuc_backup_v1', String(Date.now() - 3600e3));
+      localStorage.setItem('yuc_dirty_v1', '5');
+      await bump();
+      const atFive = el().textContent.trim();
+      document.getElementById('exportBtn').click();
+      await wait(300);
+      const afterExport = el().textContent.trim();
+      const dirtyAfter = localStorage.getItem('yuc_dirty_v1');
+      localStorage.setItem('yuc_dirty_v1', '3');
+      await bump();
+      const atThree = el().textContent.trim();
+      return JSON.stringify({ atFive, afterExport, dirtyAfter, atThree });
+    })()`).catch((e) => JSON.stringify({ err: e.message }));
+    let dirtyResetRes = {};
+    try { dirtyResetRes = JSON.parse(dirtyReset); } catch {}
+    check(
+      '导出备份后改动计数归零，提示回到「上次备份」',
+      dirtyResetRes.atFive === '有 5 处改动待备份' &&
+      dirtyResetRes.dirtyAfter === null &&
+      /^上次备份 /.test(dirtyResetRes.afterExport || '') &&
+      /^上次备份 /.test(dirtyResetRes.atThree || ''),
+      dirtyReset,
+    );
+
     // 全库未就绪（首屏 lite 窗口，或全库数据源全部不可达）时，备份的导出与导入都不能丢条目。
     // byId 这时只有最近一年，若把它当成「库的全部」，清单里的旧番会被整批当成幽灵：
     // 导出缺条目、导入被报成「无效记录」。两种加载状态必须给出同一份内容——
@@ -6804,10 +6838,23 @@ async function main() {
     await cdp.send('Page.reload');
     let liteCards = 0;
     for (let i = 0; i < 120; i += 1) {
-      const r = await cdp.evaluate(`(() => ({
-        fresh: window.__LITE_PROBE_DOC === 1,
-        cards: document.querySelectorAll('#grid .card').length,
-      }))()`).catch(() => ({ fresh: false, cards: 0 }));
+      const r = await cdp.evaluate(`(() => {
+        // 先把浏览状态摆到「一定能看到首屏卡片」：上一个用例可能留下年份、季度或
+        // 只看已收藏 / 高分之类的条件，而 lite 只有最近一年——筛下去就可能 0 张。
+        // 本用例要的是「lite 已渲染」，不是「刚好筛选结果非空」。
+        const tab = document.querySelector('.tab[data-tab="all"]');
+        if (tab && !tab.classList.contains('active')) tab.click();
+        const q = document.getElementById('search');
+        if (q && q.value) { q.value = ''; q.dispatchEvent(new Event('input', { bubbles: true })); }
+        const y = document.querySelector('#years [data-year="all"]');
+        if (y && !y.classList.contains('active')) y.click();
+        const cf = document.getElementById('clearFiltersBtn');
+        if (cf && !cf.hidden) cf.click();
+        return {
+          fresh: window.__LITE_PROBE_DOC === 1,
+          cards: document.querySelectorAll('#grid .card').length,
+        };
+      })()`).catch(() => ({ fresh: false, cards: 0 }));
       if (r && r.fresh === true && r.cards > 0) { liteCards = r.cards; break; }
       await sleep(100);
     }
