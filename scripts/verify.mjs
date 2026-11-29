@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
-import { assertFlags } from './args.mjs';
+import { assertFlags, envNumber, envChromePath } from './args.mjs';
 
 
 // 参数校验先于一切：拼错的开关不能被当成「没传」（见 scripts/args.mjs）
@@ -21,7 +21,7 @@ const KEEP = process.argv.includes('--keep');
 // 浏览器候选：优先级 CHROME_PATH 环境变量 > Windows Edge/Chrome > Linux Chrome/Chromium
 // CI（ubuntu-latest）通过 CHROME_PATH 指向 actions/setup-chrome 安装的浏览器
 const EDGE_CANDIDATES = [
-  process.env.CHROME_PATH,
+  envChromePath(),
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
   'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
@@ -6562,7 +6562,7 @@ async function main() {
 }
 
 // 整体看门狗：避免 CI 上静默挂死直到 workflow 超时（默认 8 分钟，可用 VERIFY_TIMEOUT_MS 调整）
-const WATCHDOG_MS = Number(process.env.VERIFY_TIMEOUT_MS || 8 * 60 * 1000);
+const WATCHDOG_MS = envNumber('VERIFY_TIMEOUT_MS', 8 * 60 * 1000, { min: 60000, max: 6 * 3600000 });
 const watchdog = setTimeout(() => {
   console.error(`验收看门狗触发：超过 ${WATCHDOG_MS / 60000} 分钟未结束`);
   console.error(`已完成 ${results.length} 项，最后一项：${results[results.length - 1]?.name || '无'}`);

@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { assertFlags } from './args.mjs';
+import { assertFlags, envChromePath } from './args.mjs';
 
 
 // 这个工具不接受任何开关：拼错的参数会被直接拒绝（见 scripts/args.mjs）
@@ -16,7 +16,7 @@ const PORT = 9611;
 const candidates = [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-  process.env.CHROME_PATH || '',
+  envChromePath() || '',
 ].filter(Boolean);
 const exe = candidates.find((p) => { try { return fs.existsSync(p); } catch { return false; } });
 if (!exe) { console.error('未找到 Edge/Chromium'); process.exit(1); }

@@ -38,3 +38,45 @@ export function assertFlags({ flags = [], prefixes = [], consumeNext = [], allow
     process.exit(2);
   }
 }
+// 环境变量同样不能拼错就退回默认值。
+//
+// 实测过的两种后果：
+//   VERIFY_TIMEOUT_MS=8m  → Number('8m') 是 NaN → setTimeout(fn, NaN) 按 1ms 处理
+//                           → 验收看门狗在 0.28 秒触发，打印「超过 NaN 分钟未结束」，0 项就死
+//   END_YEAR=2027x        → Number 得 NaN → 排期循环一个季度都不生成
+//                           → 崩在 `Cannot read properties of undefined (reading 'start')`
+// 两者都不报「你的环境变量写错了」，只报一个看不懂的结果。
+export function envNumber(name, fallback, { min = -Infinity, max = Infinity, integer = true } = {}) {
+  const raw = process.env[name];
+  if (raw == null || raw === '') return fallback;
+  const n = Number(raw);
+  const ok = Number.isFinite(n) && n >= min && n <= max && (!integer || Number.isInteger(n));
+  if (!ok) {
+    console.error(`[env] ${name}=${JSON.stringify(raw)} 不是合法${integer ? '整数' : '数值'}（要求 ${min}..${max}）`);
+    process.exit(2);
+  }
+  return n;
+}
+
+export function envBool(name, fallback = false) {
+  const raw = process.env[name];
+  if (raw == null || raw === '') return fallback;
+  if (raw === '1' || raw === 'true') return true;
+  if (raw === '0' || raw === 'false') return false;
+  console.error(`[env] ${name}=${JSON.stringify(raw)} 只能取 1 / true / 0 / false`);
+  process.exit(2);
+}
+
+// CHROME_PATH 指错时不要静默换浏览器：候选列表里第一个不存在就被跳过，
+// 结果「我明明指定了 Chrome，跑的是 Edge」。指了就必须存在。
+import { existsSync } from 'node:fs';
+
+export function envChromePath() {
+  const p = process.env.CHROME_PATH;
+  if (!p) return '';
+  if (!existsSync(p)) {
+    console.error(`[env] CHROME_PATH=${JSON.stringify(p)} 不存在。要么指向真实的浏览器可执行文件，要么留空用默认候选。`);
+    process.exit(2);
+  }
+  return p;
+}

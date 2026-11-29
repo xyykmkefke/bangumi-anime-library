@@ -5,7 +5,7 @@
 
 import { mkdir, writeFile, readFile, access } from 'node:fs/promises';
 import path from 'node:path';
-import { assertFlags } from './args.mjs';
+import { assertFlags, envNumber } from './args.mjs';
 import { buildLite } from './build-lite.mjs';
 import { initials } from './build-pinyin.mjs';
 import { genreIdsFromNames, rawTagNames } from './genres.mjs';
@@ -20,7 +20,7 @@ assertFlags({ flags: ['--refresh', '--dry-run'] });
 const BASE = (process.env.BGM_API_BASE || 'https://bgmapi.anibt.net').replace(/\/+$/, '');
 const START_YEAR = 1990;
 // 下次季度刷新可用 END_YEAR=2027 覆盖，无需改代码
-const END_YEAR = Number(process.env.END_YEAR || 2026);
+const END_YEAR = envNumber('END_YEAR', 2026, { min: 1990, max: 2100 });
 const PAGE_SIZE = 20;
 const DELAY_MS = 800;
 const USER_AGENT = 'yuc-anime-list/1.0';
@@ -240,6 +240,14 @@ async function probeSource(quarters) {
 async function main() {
   // 先算季度再决定是否建目录：--dry-run 承诺不写任何文件
   const quarters = buildQuarters();
+  // 一个季度都不排，说明年份参数有问题（END_YEAR 写成非数字时旧代码会到这里崩在
+  // `Cannot read properties of undefined (reading 'start')`）。明确说清楚，别让人猜。
+  if (!quarters.length) {
+    throw new Error(
+      `计划抓取的季度为 0（START_YEAR=${START_YEAR}, END_YEAR=${END_YEAR}）。` +
+      '请检查年份参数：END_YEAR 必须是 1990..2100 的整数。',
+    );
+  }
   const sourceMode = await probeSource(quarters);
 
   if (DRY) {

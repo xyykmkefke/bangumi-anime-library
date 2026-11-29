@@ -10,14 +10,18 @@ import { existsSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
+import { assertFlags, envChromePath } from './args.mjs';
 
+
+// 这个工具不接受任何开关：拼错的参数会被直接拒绝（见 scripts/args.mjs）
+assertFlags({});
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PORT = 8794;
 const CDP_PORT = 9342;
 const DELAY_MS = 8000;
 
 const BROWSERS = [
-  process.env.CHROME_PATH,
+  envChromePath(),
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
   'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',

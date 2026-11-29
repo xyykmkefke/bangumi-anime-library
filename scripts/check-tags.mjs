@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { assertFlags } from './args.mjs';
+import { assertFlags, envBool } from './args.mjs';
 
 
 // 参数校验先于一切：拼错的开关不能被当成「没传」（见 scripts/args.mjs）
@@ -29,7 +29,7 @@ for (const line of git(['for-each-ref', 'refs/tags', '--format=%(refname:short)|
 }
 
 let remoteRaw = null;
-if (process.env.TAGS_FORCE_GH === '1') {
+if (envBool('TAGS_FORCE_GH')) {
   console.log('TAGS_FORCE_GH=1，跳过 git ls-remote，直接走 gh api');
 } else {
   try {
