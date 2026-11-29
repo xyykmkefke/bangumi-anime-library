@@ -1008,10 +1008,22 @@ async function main() {
     const prefsRaw = await cdp.evaluate("localStorage.getItem('yuc_prefs_v1')");
     check('筛选偏好已写入本地存储', /"y":"2024"/.test(String(prefsRaw)) && /"s":"1"/.test(String(prefsRaw)), String(prefsRaw));
 
-    // 取样要和比对同一时刻：periodCards 是几步之前读的，中间还切过视图/回网格，
-    // 若期间有任何一次重渲染改了条数（实测有一条 run 在这里差了 1 张），
-    // 比对就永远不相等，看起来像「偏好没恢复」。重载前现读一次，比的是同一份状态。
-    const periodCardsNow = await cdp.evaluate("document.querySelectorAll('.card').length");
+    // 取样要和比对同一时刻，而且必须等页面真的把这份数据渲染完：
+    // 上面刚重载过一次，重载时 hash 指向 2024 年，而首屏（lite）只有最近一年——
+    // 那个瞬间网格是 0 张（空态写着「全库数据正在加载」）。诊断信息实测到过一次
+    // 「期望=0|2024|1、恢复=112|2024|1」，就是这么来的：期望值在空态时取的样。
+    let sampledCards = 0;
+    for (let i = 0; i < 40; i += 1) {
+      const snap = await cdp.evaluate(`JSON.stringify({
+        ready: window.__FULL_DATA_READY === true,
+        cards: document.querySelectorAll('.card').length,
+      })`).catch(() => '{}');
+      const st = JSON.parse(snap);
+      sampledCards = st.cards || 0;
+      if (st.ready === true && sampledCards > 0) break;
+      await sleep(250);
+    }
+    const periodCardsNow = sampledCards;
     await cdp.evaluate("history.replaceState(null, '', location.pathname + location.search); true");
     await cdp.send('Page.reload');
     let prefsState = '';
