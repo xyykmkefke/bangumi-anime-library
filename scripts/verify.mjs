@@ -2,7 +2,7 @@
 // 用法：node scripts/verify.mjs [--keep]
 // 退出码 0 表示全部通过，1 表示存在失败项
 
-import { readFile, rm } from 'node:fs/promises';
+import { readFile, rm, mkdir, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -7108,6 +7108,15 @@ async function main() {
         modalInjected,
         csvHasDoubledQuotes: csv.indexOf('""quote""') >= 0,
         mdEscapedPipe: md.indexOf('\\\\|') >= 0,
+        // 诊断：这条断言偶发红过两次（CI 一次、本地一次，重跑即绿）。真红时靠这几个
+        // 字段分辨是「搜索没生效」「注入条目没进数据」还是「列表还没渲染完」。
+        diag: {
+          q: (document.getElementById('search') || {}).value || '',
+          cards: document.querySelectorAll('#grid .card').length,
+          hasHostile: (window.ANIME_DATA || []).some((x) => String(x.i) === '999999001'),
+          ready: window.__FULL_DATA_READY === true,
+          tab: document.querySelector('.tab.active') ? document.querySelector('.tab.active').dataset.tab : '?',
+        },
       });
     })()`).catch((e) => JSON.stringify({ err: e.message }));
     let hostileRes = {};
@@ -7181,6 +7190,48 @@ async function main() {
 
     // 清空测试数据，避免污染用户清单
     await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_prefs_v1'); localStorage.removeItem('yuc_backup_v1'); localStorage.removeItem('yuc_continue_sort_v1'); localStorage.removeItem('yuc_dirty_v1'); localStorage.removeItem('yuc_deleted_v1'); localStorage.removeItem('yuc_gist_v1'); localStorage.removeItem('yuc_backup_warn_v1'); localStorage.removeItem('yuc_views_v1');");
+
+    // 真下载：前面所有导出类断言都把 anchor.click stub 掉、只截 blob 内容，
+    // 于是「导出有没有真的落地成文件」从来没验过——而这是数据安全路径上唯一的动作。
+    // 放在套件末尾并自带数据准备（先自己加一条），不吃前面用例的状态。
+    const dlDir = path.join(ROOT, '.loop', 'tmp', 'verify-dl');
+    await rm(dlDir, { recursive: true, force: true });
+    await mkdir(dlDir, { recursive: true });
+    try {
+      await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dlDir })
+        .catch(async () => { await cdp.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: dlDir }); });
+      const dlToast = await cdp.evaluate(`(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const all = document.querySelector('.tab[data-tab="all"]');
+        if (all) all.click();
+        let card = null;
+        for (let i = 0; i < 60; i += 1) {
+          card = document.querySelector('#grid .card [data-act="toggle"]');
+          if (card) break;
+          await wait(100);
+        }
+        if (card) { card.click(); await wait(400); }
+        document.getElementById('exportBtn').click();
+        return document.getElementById('toast').textContent;
+      })()`);
+      let dlFiles = [];
+      for (let i = 0; i < 50; i += 1) {
+        dlFiles = await readdir(dlDir).catch(() => []);
+        if (dlFiles.some((f) => /\.json$/.test(f))) break;
+        await sleep(100);
+      }
+      const dlName = dlFiles.find((f) => /\.json$/.test(f)) || '';
+      let dlParsed = null;
+      try { dlParsed = dlName ? JSON.parse(await readFile(path.join(dlDir, dlName), 'utf8')) : null; } catch (e) { dlParsed = null; }
+      check(
+        '导出备份真的落地成文件（名字与内容都对）',
+        /^我的番剧-\d{8}\.json$/.test(dlName) && !!dlParsed && dlParsed.app === 'yuc-anime-list' &&
+        Array.isArray(dlParsed.items) && dlParsed.items.length >= 1 && !/失败/.test(dlToast),
+        JSON.stringify({ toast: dlToast, files: dlFiles, items: dlParsed ? dlParsed.items.length : null }),
+      );
+    } finally {
+      await rm(dlDir, { recursive: true, force: true });
+    }
   } finally {
     try { ws?.close(); } catch {}
     killBrowserTree(child, profile);
