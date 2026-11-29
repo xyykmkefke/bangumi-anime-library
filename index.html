@@ -2787,15 +2787,25 @@
   // 兼容旧版数据：数字表示加入时间，视为「看完」；保留观看进度与最后更新时间
   function normalizeEntry(v) {
     if (v == null) return null;
+    // 远期时间戳在这里统一收拢（判据与导入、同步合并一致：不超过 now + 1 天）。
+    // 本地存储同样是「人可编辑」的：手改过的 yuc_my_anime_v1、旧版本写坏的值，
+    // 会让详情里出现「加入 3126/…」这种日期，并让这条在合并里永远算「最新」。
+    // 放在归一化这一处，读盘与导入两个入口就都覆盖到了。
+    var cap = Date.now() + 864e5;
     if (typeof v === 'object') {
       return {
         s: STATUS[v.s] ? v.s : 'done',
-        t: Number(v.t) || Date.now(),
+        t: Math.min(Number(v.t) || Date.now(), cap),
         ep: Math.max(0, Math.round(Number(v.ep) || 0)),
-        u: Number(v.u) || Number(v.t) || Date.now()
+        u: Math.min(Number(v.u) || Number(v.t) || Date.now(), cap)
       };
     }
-    return { s: 'done', t: Number(v) || Date.now(), ep: 0, u: Number(v) || Date.now() };
+    return {
+      s: 'done',
+      t: Math.min(Number(v) || Date.now(), cap),
+      ep: 0,
+      u: Math.min(Number(v) || Date.now(), cap)
+    };
   }
 
   // 解析失败与「本来就没有数据」必须区分：前者若被当成空清单，

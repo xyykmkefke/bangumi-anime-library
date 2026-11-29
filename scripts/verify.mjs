@@ -7278,6 +7278,51 @@ async function main() {
       futureRes.uCapped === true && futureRes.tCapped === true && futureRes.sane === true,
       futureMerge,
     );
+
+    // 本地存储同样是「人可编辑」的：手改过的 yuc_my_anime_v1 里一个 2126 年的加入时间，
+    // 以前会原样出现在详情的「加入」行（归一化当时不收拢），并在合并里永远算最新。
+    // 现在 normalizeEntry 统一按 now+1 天收拢——这里从「界面可见的日期」倒过来验。
+    const seeded = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const all = document.querySelector('.tab[data-tab="all"]');
+      if (all) all.click();
+      let card = document.querySelector('#grid .card');
+      for (let i = 0; i < 40 && !card; i += 1) { await wait(100); card = document.querySelector('#grid .card'); }
+      if (!card) return JSON.stringify({ err: 'no-card' });
+      const id = card.dataset.id;
+      const far = Date.now() + 864e5 * 365 * 100;
+      localStorage.setItem('yuc_my_anime_v1', JSON.stringify({
+        [id]: { s: 'done', t: far, ep: 1, u: far },
+      }));
+      localStorage.setItem('yuc_deleted_v1', '{}');
+      return JSON.stringify({ id });
+    })()`).catch((e) => JSON.stringify({ err: e.message }));
+    let seedRes = {};
+    try { seedRes = JSON.parse(seeded); } catch {}
+    await cdp.send('Page.reload');
+    for (let i = 0; i < 120; i += 1) {
+      if (await cdp.evaluate('window.__FULL_DATA_READY === true').catch(() => false)) break;
+      await sleep(200);
+    }
+    const joinedYear = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const card = document.querySelector('#grid .card[data-id="' + ${JSON.stringify(seedRes.id || '')} + '"]');
+      if (!card) return JSON.stringify({ err: 'no-card-after-reload' });
+      card.click();
+      await wait(300);
+      const meta = document.getElementById('detailMeta').textContent || '';
+      const m = meta.match(/加入\\s*(\\d{4})/);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      return JSON.stringify({ joined: m ? m[1] : null, thisYear: String(new Date().getFullYear()), raw: meta.slice(0, 60) });
+    })()`).catch((e) => JSON.stringify({ err: e.message }));
+    let joinedRes = {};
+    try { joinedRes = JSON.parse(joinedYear); } catch {}
+    check(
+      '本机手改的远期加入时间也会被收拢（详情不出现未来年份）',
+      !!seedRes.id && joinedRes.joined === joinedRes.thisYear,
+      joinedYear,
+    );
+    await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_deleted_v1'); true");
   } finally {
     try { ws?.close(); } catch {}
     killBrowserTree(child, profile);
