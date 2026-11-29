@@ -7061,12 +7061,21 @@ async function main() {
         return false;
       };
       const el = document.getElementById('search');
-      // 搜索只在「全部番剧」里才覆盖全库；先把 tab 摆正，避免上一个用例留下的 mine 视图把它筛空
+      // 搜索只在「全部番剧」里才覆盖全库；先把 tab 摆正，避免上一个用例留下的 mine 视图把它筛空。
+      // 注意：切 tab 会触发 render + syncControls，而 syncControls 会把输入框改回 state.q（空）——
+      // CI 上这一步可能晚于下面那次赋值，于是刚写进去的搜索词被清空（诊断里 q=""、cards=240）。
+      // 所以不「设一次就等」：每次轮询都确认输入框里还是这个词，被清掉就再写一次。
       const allTab = document.querySelector('.tab[data-tab="all"]');
       if (allTab) allTab.click();
-      el.value = 'HostileTest';
-      el.dispatchEvent(new Event('input', { bubbles: true }));
+      const typeQuery = () => {
+        if (el.value !== 'HostileTest') {
+          el.value = 'HostileTest';
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      };
+      typeQuery();
       await waitFor(() => {
+        typeQuery();
         const c = document.querySelector('#grid .card[data-id="999999001"]');
         return !!c && c.querySelectorAll('.title mark').length > 0;
       }, 5000);
