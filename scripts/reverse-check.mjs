@@ -625,6 +625,22 @@ const CASES = [
         q: state.q`,
     before: `        t: state.theme`,
   },
+  // ---- 第三十二轮（2026-11-29）：全库已就绪时无效 d= 永不结算，常驻地址栏 ----
+  {
+    name: '无效深链不打开、不留在地址栏',
+    after: `        // 全库已就绪时这里就已经能判定「不存在」——顺手摘掉 d= 并提示
+        var lost = setPendingDetail(wanted);
+        render();
+        if (wanted && byId.has(wanted)) openDetail(wanted);
+        else {
+          closeDetail();
+          if (lost) detailMissingToast();
+        }`,
+    before: `        pendingDetail = wanted && !byId.has(wanted) ? wanted : null;
+        render();
+        if (wanted && byId.has(wanted)) openDetail(wanted);
+        else closeDetail();`,
+  },
 ];
 
 function run(cmd, args, opts = {}) {

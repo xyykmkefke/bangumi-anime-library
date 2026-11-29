@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.58">
+<meta name="version" content="1.6.59">
 <style>
   * { box-sizing: border-box; }
 
@@ -2496,7 +2496,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.58</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.59</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -3316,6 +3316,21 @@
   }
 
   // ---- 最近浏览已移除，仅保留详情导航 ----
+
+  // 深链指向的番剧可能还没进首屏数据，先保留参数，等全库补齐后再打开。
+  // 反过来：全库已经就绪还找不到的 id 永远不会出现，不能挂起——挂起的话
+  // writeHash 每次都会把 d= 写回地址栏，分享出去的链接永远打不开。
+  // 返回 true 表示「这个 id 确定不存在」（全库已就绪仍找不到）。
+  function setPendingDetail(wanted) {
+    var known = !!(wanted && byId.has(wanted));
+    var wait = !!(wanted && !known && !fullReady);
+    pendingDetail = wait ? wanted : null;
+    return !!wanted && !known && !wait;
+  }
+
+  function detailMissingToast() {
+    toast('该番剧不在库中：链接可能已失效，或条目已下架');
+  }
 
   function writeHash() {
     var parts = [
@@ -7549,10 +7564,14 @@
       if (applyStateMap(incoming)) {
         var wanted = hashDetailId();
         syncControls();
-        pendingDetail = wanted && !byId.has(wanted) ? wanted : null;
+        // 全库已就绪时这里就已经能判定「不存在」——顺手摘掉 d= 并提示
+        var lost = setPendingDetail(wanted);
         render();
         if (wanted && byId.has(wanted)) openDetail(wanted);
-        else closeDetail();
+        else {
+          closeDetail();
+          if (lost) detailMissingToast();
+        }
       }
     } finally {
       applyingHash = false;
@@ -7724,8 +7743,13 @@
     if (pendingDetail) {
       var deepId = pendingDetail;
       pendingDetail = null;
+      // 全库补齐后仍找不到 = 这条 id 不存在：摘掉 d= 并说明，否则
+      // 地址栏会一直挂着一个打不开的详情
       if (byId.has(deepId)) openDetail(deepId);
-      else writeHash();
+      else {
+        writeHash();
+        detailMissingToast();
+      }
     }
   }
 
@@ -7837,10 +7861,11 @@
   if (!hasThemePref) state.theme = systemTheme();
   // 先读取深链再 render，避免 render 写 hash 时丢掉 d 参数
   var initialDetail = fromHash ? hashDetailId() : null;
-  pendingDetail = initialDetail && !byId.has(initialDetail) ? initialDetail : null;
+  var bootLost = setPendingDetail(initialDetail);
   syncControls();
   render();
   if (initialDetail && byId.has(initialDetail)) openDetail(initialDetail);
+  else if (bootLost) detailMissingToast();
   updateDataHint();
   renderDataUpdated();
   if (!fullReady) {

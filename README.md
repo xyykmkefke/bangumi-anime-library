@@ -2,7 +2,7 @@
 
 本地优先的番剧浏览与追番清单。内置 Bangumi 1990–2026 年季度番剧数据，无需账号、无需后端，开箱即用。
 
-当前版本：**v1.6.58**
+当前版本：**v1.6.59**
 
 在线使用：<https://xyykmkefke.github.io/bangumi-anime-library/>
 
@@ -122,6 +122,7 @@ npm run fetch-data    # 重新抓取数据
 
 ## 版本
 
+- v1.6.59：无效深链不再常驻地址栏——`#d=` 指向库中不存在的条目时，以前「全库已就绪」这条路径会让 `pendingDetail` 永远挂着：详情不打开，`d=` 却每次改筛选、切主题都被写回地址栏，从该页分享出去的链接永远打不开，也没有任何提示。现在两条路径（首屏 → 全库补齐、全库已就绪时的 hashchange）统一经 `setPendingDetail` 结算：能等就等，等不到就判定「不存在」——摘掉 `d=` 并提示「该番剧不在库中」。验收新增 1 项（261/261）
 - v1.6.58：环境变量也纳入校验——`VERIFY_TIMEOUT_MS=8m`（拼错单位）会让 `Number()` 得到 NaN，`setTimeout(fn, NaN)` 按 1ms 处理，**验收看门狗在 0.28 秒触发、0 项就死**；`END_YEAR=2027x` 会让排期循环一个季度都不生成，崩在 `Cannot read properties of undefined (reading 'start')`。新增 `envNumber` / `envBool` / `envChromePath` 三个校验（非法值一律退出码 2 并说明取值范围），并给 `fetch-data` 加「0 个季度就中止」的明确报错；`CHROME_PATH` 指错时不再静默换浏览器。实测四类错值全部退出码 2，合法值行为不变
 - v1.6.57：所有工具脚本改为**拒绝未知开关**——此前每个脚本都用 `process.argv.includes('--strict')` 这种写法，拼错等于「没传」：`npm run doctor -- --stric` 会安静地跑**非严格**版本并退出 0，`fetch-data -- --dryrun` 会**真的写数据**，`gh-push --dryrun` 会真的推送。新增 `scripts/args.mjs`（`assertFlags`），9 个脚本在读取参数前统一校验：未识别开关或多余位置参数直接退出码 2 并列出可用开关；`gh-push --from <ref>` 这种「开关 + 取值」写法用 `consumeNext` 放行
 - v1.6.56：`reverse-check --only` 带空格时会被 shell 拆开，脚本只收到第一个词——实测 `--only=无 hash 打开时` 被解析成 `无`，**默默匹配到四条用例并挨个改写 index.html 跑了一遍**，输出看着正常，只是跑的不是你以为的那条。改为检测到不以 `--` 开头的多余参数即报错退出（退出码 2）并提示整个 `--only=…` 要加引号，不再猜用户想跑哪些

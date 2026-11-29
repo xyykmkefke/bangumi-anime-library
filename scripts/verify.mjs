@@ -4226,6 +4226,56 @@ async function main() {
     }
     check('冷启动深链在全库补齐后打开', coldOk, coldNote);
 
+    // 无效深链（库中不存在的 id）：既不能打开，也不能让 d= 常驻地址栏。
+    // 两条路径分开测：① 全库已就绪时的 hashchange；② 整页重载后由全库补齐结算。
+    // ① 是缺陷现场：pendingDetail 只在「等全库」时该挂起，数据已就绪还挂起，
+    //    就永远不会结算，之后每次改筛选都会把打不开的 d= 写回地址栏。
+    const ghostLive = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await wait(200);
+      location.hash = '#d=999999999';
+      await wait(400);
+      const out = {
+        d: new URLSearchParams(location.hash.slice(1)).get('d') || '',
+        open: !document.getElementById('modal').hidden,
+        toast: document.getElementById('toast').textContent.trim(),
+      };
+      const yearBtn = document.querySelector('#years .pill');
+      if (yearBtn) yearBtn.click();
+      await wait(300);
+      out.after = /(?:^|[#&])d=/.test(location.hash);
+      return JSON.stringify(out);
+    })()`);
+    const liveOk = (() => {
+      try {
+        const o = JSON.parse(ghostLive);
+        return o.d === '' && o.open === false && /不在库中/.test(o.toast) && o.after === false;
+      } catch { return false; }
+    })();
+
+    await cdp.evaluate(`history.replaceState(null, '', location.pathname + '?ghost=1#d=999999998'); true`);
+    await cdp.send('Page.reload');
+    let bootOk = false;
+    let ghostBoot = '';
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        ghostBoot = await cdp.evaluate(`JSON.stringify({
+          ready: window.__FULL_DATA_READY === true,
+          d: new URLSearchParams(location.hash.slice(1)).get('d') || '',
+          open: !document.getElementById('modal').hidden,
+          toast: document.getElementById('toast').textContent.trim(),
+        })`);
+        const o = JSON.parse(ghostBoot);
+        if (o.ready) {
+          bootOk = o.d === '' && o.open === false && /不在库中/.test(o.toast);
+          break;
+        }
+      } catch {}
+      await sleep(250);
+    }
+    check('无效深链不打开、不留在地址栏', liveOk && bootOk, `live=${ghostLive} boot=${ghostBoot}`);
+
 
     // 我的番剧为空：给出明确下一步「去全部番剧」
     await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); history.replaceState(null, '', location.pathname + location.search); true");
