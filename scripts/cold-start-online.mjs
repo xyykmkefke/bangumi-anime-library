@@ -3,8 +3,8 @@
 // 不用 DevToolsActivePort 文件（写盘时机不稳定，曾让脚本卡死 5 分钟无输出）。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { profileDir } from './profile-dir.mjs';
 import { assertFlags, envChromePath } from './args.mjs';
 
 
@@ -22,7 +22,7 @@ const exe = candidates.find((p) => { try { return fs.existsSync(p); } catch { re
 if (!exe) { console.error('未找到 Edge/Chromium'); process.exit(1); }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const profile = path.join(os.tmpdir(), 'cold-' + process.pid + '-' + Date.now());
+const profile = profileDir('cold-' + process.pid + '-' + Date.now());
 
 const child = spawn(exe, [
   '--headless=new', '--disable-gpu', '--no-first-run', '--disable-extensions',

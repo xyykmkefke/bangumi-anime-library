@@ -8,7 +8,7 @@ import { readFile, rm, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import os from 'node:os';
+import { profileDir, disposeProfile } from './profile-dir.mjs';
 import { assertFlags, envChromePath } from './args.mjs';
 
 
@@ -133,7 +133,7 @@ function record(key, label, value, budget, unit = 'ms') {
 async function main() {
   const browser = BROWSERS.find((p) => existsSync(p));
   if (!browser) throw new Error('未找到 Edge/Chrome');
-  const profile = path.join(os.tmpdir(), 'anime-perf-baseline');
+  const profile = profileDir('perf-baseline');
   await rm(profile, { recursive: true, force: true });
   const server = await startServer();
   let child = null;
@@ -314,8 +314,8 @@ async function main() {
     process.exitCode = failed.length ? 1 : 0;
   } finally {
     try { ws?.close(); } catch {}
-    try { child?.kill(); } catch {}
     server.close();
+    await disposeProfile(profile, child);
   }
 }
 

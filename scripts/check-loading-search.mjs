@@ -9,7 +9,7 @@ import { readFile, rm } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import os from 'node:os';
+import { profileDir, disposeProfile } from './profile-dir.mjs';
 import { assertFlags, envChromePath } from './args.mjs';
 
 
@@ -169,7 +169,7 @@ async function main() {
   console.log(`样本：「${sample.name}」  关键词「${sample.kw}」  (id ${sample.id})`);
   console.log(`全库数据延迟 ${DELAY_MS}ms 后返回\n`);
 
-  const profile = path.join(os.tmpdir(), 'anime-loading-search');
+  const profile = profileDir('loading-search');
   await rm(profile, { recursive: true, force: true });
   const server = await startServer();
   let child = null;
@@ -286,8 +286,8 @@ async function main() {
     process.exitCode = failed.length ? 1 : 0;
   } finally {
     try { ws?.close(); } catch {}
-    try { child?.kill(); } catch {}
     server.close();
+    await disposeProfile(profile, child);
   }
 }
 

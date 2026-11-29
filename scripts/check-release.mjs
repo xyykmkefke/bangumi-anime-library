@@ -1,7 +1,7 @@
 // 发布一致性自检：版本五处、SW 缓存命名、文档基线、tag 与仓库状态
 // 用法：node scripts/check-release.mjs [--strict]
 // 退出码：0 无错误；1 有错误（--strict 时警告也视为失败）
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { assertFlags } from './args.mjs';
@@ -148,6 +148,17 @@ expect(readme.includes('npm run cold-start'), 'README 已记录 cold-start 命�
 // ---------- 5. Git / 标签 ----------
 const gitignore = read('.gitignore');
 expect(/^\.loop\/?\s*$/m.test(gitignore), '.gitignore 仍忽略 .loop');
+
+// 工具产物不得落在项目之外：浏览器 profile 与临时请求体一律走 scripts/profile-dir.mjs
+// （.loop/tmp）。以前各脚本用 os.tmpdir()，一次运行在系统临时目录留几十 MB，
+// 被 Ctrl-C / taskkill 掐断时还会永久留下——实测积了 275 个目录。
+const scriptFiles = readdirSync(path.join(ROOT, 'scripts')).filter((f) => f.endsWith('.mjs'));
+// 只看代码、不看注释：这条检查自己的说明文字里就写着 os.tmpdir()，
+// 注释不算「在往系统临时目录写文件」
+const codeOnly = (src) => src.split('\n').map((line) => line.replace(/\/\/.*$/, '')).join('\n');
+const tmpdirUsers = scriptFiles.filter((f) => /tmpdir\s*\(/.test(codeOnly(read('scripts/' + f))));
+expect(tmpdirUsers.length === 0, 'scripts/ 没有脚本往系统临时目录写文件',
+  tmpdirUsers.length ? '仍在使用：' + tmpdirUsers.join(', ') : '');
 
 const localTag = spawnSync('git', ['tag', '--list', tag], { cwd: ROOT, encoding: 'utf8' }).stdout.trim();
 if (!localTag) {

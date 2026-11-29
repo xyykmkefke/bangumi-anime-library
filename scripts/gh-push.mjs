@@ -7,8 +7,7 @@
 //   node scripts/gh-push.mjs ... --dry-run                     只打印计划，不调用写接口
 // 约定：先本地 commit，再运行；发布模式要求工作区干净，且同版本标签不存在。
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { assertFlags } from './args.mjs';
 
@@ -19,7 +18,11 @@ const REPO = 'xyykmkefke/bangumi-anime-library';
 // 相对定位仓库根目录，不再硬编码绝对路径（迁移前后均可运行）
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TAG = 'v' + JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
-const tmp = mkdtempSync(path.join(tmpdir(), 'gh-push-'));
+// 临时请求体目录放在项目内（.loop/tmp），退出时删除：系统临时目录里不再留目录
+const tmpRoot = path.join(ROOT, '.loop', 'tmp');
+mkdirSync(tmpRoot, { recursive: true });
+const tmp = mkdtempSync(path.join(tmpRoot, 'gh-push-'));
+process.on('exit', function () { try { rmSync(tmp, { recursive: true, force: true }); } catch (e) { /* 尽力而为 */ } });
 
 function fail(message) {
   console.error('\n[gh-push] ' + message);

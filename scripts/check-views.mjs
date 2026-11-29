@@ -11,9 +11,9 @@
 import http from 'node:http';
 import { readFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
-import os from 'node:os';
+import { profileDir, disposeProfile } from './profile-dir.mjs';
 import { assertFlags, envChromePath } from './args.mjs';
 
 
@@ -183,7 +183,7 @@ const PROBE = (v) => [
 async function main() {
   if (!BROWSER) throw new Error('未找到 Edge/Chrome（可用 CHROME_PATH 指定）');
   const browser = BROWSER;
-  const profile = path.join(os.tmpdir(), 'anime-views-profile');
+  const profile = profileDir('views');
   await rm(profile, { recursive: true, force: true });
   const server = await startServer();
   let child = null;
@@ -251,15 +251,8 @@ async function main() {
     results.push({ name: '无 JS 异常', ok: jsErrors.length === 0, detail: String(jsErrors.length) });
   } finally {
     try { ws && ws.close(); } catch {}
-    if (child) {
-      if (process.platform === 'win32') {
-        spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
-      } else {
-        try { child.kill('SIGKILL'); } catch {}
-      }
-    }
     server.close();
-    await rm(profile, { recursive: true, force: true }).catch(() => {});
+    await disposeProfile(profile, child);
   }
 
   console.log('视图一致性检查');

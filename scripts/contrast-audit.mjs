@@ -7,9 +7,9 @@
 import http from 'node:http';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
-import os from 'node:os';
+import { profileDir, disposeProfile } from './profile-dir.mjs';
 import { assertFlags, envChromePath } from './args.mjs';
 
 
@@ -326,7 +326,7 @@ const STATES = [
 
 async function main() {
   const browser = findBrowser();
-  const profile = path.join(os.tmpdir(), 'anime-contrast-profile');
+  const profile = profileDir('contrast');
   await rmSafe(profile);
   const server = await startServer();
   let child = null;
@@ -508,15 +508,8 @@ async function main() {
     }
   } finally {
     try { ws && ws.close(); } catch {}
-    if (child) {
-      if (process.platform === 'win32') {
-        spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
-      } else {
-        try { child.kill('SIGKILL'); } catch {}
-      }
-    }
     server.close();
-    await rmSafe(profile);
+    await disposeProfile(profile, child);
   }
   setImmediate(() => process.exit(auditFailed ? 1 : 0));
 }
