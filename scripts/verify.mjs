@@ -7017,6 +7017,63 @@ async function main() {
     );
     try { await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: hostileId }); } catch (e) { /* 已移除 */ }
 
+    // 详情打开着的时候，清单被别处改了（这里是另一标签页把它删掉）：弹窗必须跟着重算。
+    // 否则按钮还写着「移出我的番剧」，点下去却因为那条已经不在清单里而走成「加入」——
+    // 用户以为在移出，实际又加了一条新的（加入时间、进度都重置）。
+    // 用真实的 storage 事件路径复现另一个标签页：先直接改盘上的清单与墓碑，再派发事件。
+    await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_deleted_v1'); localStorage.removeItem('yuc_prefs_v1'); true");
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/?cross-tab-detail=1` });
+    let crossCards = 0;
+    for (let i = 0; i < 120; i += 1) {
+      const n = await cdp.evaluate("document.querySelectorAll('#grid .card').length").catch(() => 0);
+      if (n > 0) { crossCards = n; break; }
+      await sleep(100);
+    }
+    const crossTabDetail = await cdp.evaluate(`(async () => {
+      const waitFor = async (fn, limit) => {
+        const t0 = performance.now();
+        while (performance.now() - t0 < limit) {
+          if (fn()) return true;
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        return false;
+      };
+      const card = document.querySelector('#grid .card');
+      if (!card) return JSON.stringify({ err: 'no-card' });
+      const id = card.dataset.id;
+      card.click();
+      await waitFor(() => !document.getElementById('modal').hidden, 2000);
+      document.getElementById('detailToggle').click();
+      await waitFor(() => !document.getElementById('statusOpts').hidden, 2000);
+      const beforeText = document.getElementById('detailToggle').textContent;
+      const beforeOptsHidden = document.getElementById('statusOpts').hidden;
+      // 另一个标签页：把这条件从清单里删掉，写墓碑，然后浏览器会派发 storage 事件
+      localStorage.setItem('yuc_my_anime_v1', '{}');
+      localStorage.setItem('yuc_deleted_v1', JSON.stringify({ [id]: Date.now() + 5000 }));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'yuc_my_anime_v1' }));
+      const settled = await waitFor(
+        () => document.getElementById('detailToggle').textContent === '加入我的番剧', 3000);
+      return JSON.stringify({
+        id,
+        beforeText,
+        beforeOptsHidden,
+        settled,
+        afterText: document.getElementById('detailToggle').textContent,
+        afterOptsHidden: document.getElementById('statusOpts').hidden,
+        modalHidden: document.getElementById('modal').hidden,
+        modalTitleSame: document.getElementById('modalTitle').textContent !== '',
+      });
+    })()`).catch((e) => JSON.stringify({ err: e.message }));
+    let crossRes = {};
+    try { crossRes = JSON.parse(crossTabDetail); } catch {}
+    check(
+      '详情打开时另一标签页删掉这条，弹窗同步为未收藏',
+      crossCards > 0 && crossRes.beforeText === '移出我的番剧' && crossRes.beforeOptsHidden === false &&
+      crossRes.afterText === '加入我的番剧' && crossRes.afterOptsHidden === true &&
+      crossRes.modalHidden === false && crossRes.modalTitleSame === true,
+      crossTabDetail,
+    );
+
     // 清空测试数据，避免污染用户清单
     await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_prefs_v1'); localStorage.removeItem('yuc_backup_v1'); localStorage.removeItem('yuc_continue_sort_v1'); localStorage.removeItem('yuc_dirty_v1'); localStorage.removeItem('yuc_deleted_v1'); localStorage.removeItem('yuc_gist_v1'); localStorage.removeItem('yuc_backup_warn_v1'); localStorage.removeItem('yuc_views_v1');");
   } finally {
