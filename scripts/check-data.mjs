@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { assertFlags } from './args.mjs';
 import { GENRES } from './genres.mjs';
+import { liteRows } from './build-lite.mjs';
 
 
 // 参数校验先于一切：拼错的开关不能被当成「没传」（见 scripts/args.mjs）
@@ -18,6 +19,8 @@ if (!match) {
   process.exit(1);
 }
 const data = JSON.parse(match[1]);
+const metaMatch = raw.match(/window\.ANIME_META\s*=\s*(\{[\s\S]*?\});/);
+const meta = metaMatch ? JSON.parse(metaMatch[1]) : null;
 
 const GENRE_IDS = new Set(GENRES.map((g) => g.id));
 const label = {
@@ -30,9 +33,10 @@ const label = {
   genre: '题材字段异常',
   leak: '缓存字段泄漏',
   alias: '别名字段异常',
+  lite: '首屏数据与全库不一致',
 };
 const issues = {
-  duplicate: [], date: [], score: [], eps: [], title: [], id: [], genre: [], leak: [], alias: [],
+  duplicate: [], date: [], score: [], eps: [], title: [], id: [], genre: [], leak: [], alias: [], lite: [],
 };
 const seen = new Map();
 
@@ -71,6 +75,47 @@ data.forEach((x, idx) => {
     }
   }
 });
+
+// ---- 首屏轻量数据：必须就是全库按「最新一年」切出来的同一份内容 ----
+// 以前这里只校验全库，lite 漂了没有任何门禁：漏跑 build-lite、抓取中断、手改全库，
+// 线上表现是「首屏少一批番、指向新番的深链打不开」，而且要等全库补齐才自愈——
+// 看起来像网络慢，实际是两份数据对不上。规则本身取自 build-lite（单一来源）。
+try {
+  if (!meta) throw new Error('全库缺 ANIME_META');
+  const liteRaw = await readFile(path.join(ROOT, 'data', 'anime-lite.js'), 'utf8');
+  const liteMetaMatch = liteRaw.match(/window\.ANIME_META\s*=\s*(\{[\s\S]*?\});/);
+  const liteStart = liteRaw.indexOf('[', liteRaw.indexOf('window.ANIME_DATA'));
+  const liteClose = liteRaw.lastIndexOf(']');
+  if (!/window\.ANIME_LITE\s*=\s*true/.test(liteRaw)) throw new Error('缺少 window.ANIME_LITE 标记');
+  if (!liteMetaMatch || liteStart < 0 || liteClose < 0) throw new Error('无法解析 data/anime-lite.js');
+  const liteMeta = JSON.parse(liteMetaMatch[1]);
+  const lite = JSON.parse(liteRaw.slice(liteStart, liteClose + 1));
+  const expected = liteRows(data, meta.endYear);
+  const metaDiff = ['generatedAt', 'startYear', 'endYear', 'count'].filter((k) => liteMeta[k] !== meta[k]);
+  if (metaDiff.length) {
+    issues.lite.push(`META 与全库不一致：${metaDiff.map((k) => `${k}=${liteMeta[k]}≠${meta[k]}`).join('，')}`);
+  }
+  const liteIds = new Set(lite.map((x) => String(x.i)));
+  const expById = new Map(expected.map((x) => [String(x.i), x]));
+  const missing = expected.filter((x) => !liteIds.has(String(x.i)));
+  const extra = lite.filter((x) => !expById.has(String(x.i)));
+  if (missing.length) {
+    issues.lite.push(`少 ${missing.length} 条（示例 ${missing.slice(0, 3).map((x) => x.i).join(',')}）`);
+  }
+  if (extra.length) {
+    issues.lite.push(`多 ${extra.length} 条（示例 ${extra.slice(0, 3).map((x) => x.i).join(',')}）`);
+  }
+  const drift = [];
+  lite.forEach((x) => {
+    const e = expById.get(String(x.i));
+    if (e && JSON.stringify(e) !== JSON.stringify(x)) drift.push(String(x.i));
+  });
+  if (drift.length) {
+    issues.lite.push(`字段与全库不一致 ${drift.length} 条（示例 ${drift.slice(0, 3).join(',')}）`);
+  }
+} catch (e) {
+  issues.lite.push(`无法核对首屏数据：${e.message}`);
+}
 
 const total = Object.values(issues).reduce((n, arr) => n + arr.length, 0);
 Object.keys(issues).forEach((key) => {

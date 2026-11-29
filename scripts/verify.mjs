@@ -3816,13 +3816,18 @@ async function main() {
     check('同步合并不改写弃番', dropSync === 'drop', dropSync);
 
     // 合并也不能接受超界进度：旧客户端推上来的 9999 会被 max() 一路保留、再推回云端
+    // 条目必须由用例预置、写进存储再让 mock 读：mock 若在 fetch 时自己从 ANIME_DATA 挑，
+    // 启动同步（1.2s）常常早于全库补齐，挑到的是 lite 里的另一条，与本用例预置的清单
+    // 对不上——看起来就是「合并没有发生」，实则是两边在说不同的条目（实测偶发 1/1）。
     const epMock = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
       source: `(() => {
         const real = window.fetch.bind(window);
         window.fetch = function (url, opts) {
           if (String(url).indexOf('api.github.com') < 0) return real.apply(this, arguments);
           const method = (opts && opts.method) || 'GET';
-          const item = (window.ANIME_DATA || []).find((x) => { const n = Number(x.e) || 0; return n > 1 && n < 50; }) || {};
+          let seeded = {};
+          try { seeded = JSON.parse(localStorage.getItem('__probe_ep_item') || '{}'); } catch (e) {}
+          const item = { i: seeded.id, e: seeded.e };
           window.__epMergeId = String(item.i);
           window.__epMergeTotal = Number(item.e) || 0;
           const headers = { 'Content-Type': 'application/json' };
@@ -3845,6 +3850,7 @@ async function main() {
       var item = (window.ANIME_DATA || []).find(function (x) { var n = Number(x.e) || 0; return n > 1 && n < 50; }) || {};
       var map = {};
       map[String(item.i)] = { s: 'doing', t: 1, ep: 1, u: 1 };
+      localStorage.setItem('__probe_ep_item', JSON.stringify({ id: String(item.i), e: Number(item.e) || 0 }));
       localStorage.setItem('yuc_my_anime_v1', JSON.stringify(map));
       localStorage.setItem('yuc_deleted_v1', '{}');
       localStorage.setItem('yuc_gist_v1', JSON.stringify({ token: 'ghp_mock', gistId: 'gist-ep', lastSync: 0 }));
@@ -3870,7 +3876,7 @@ async function main() {
       await sleep(250);
     }
     await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: epMock.result.identifier });
-    await cdp.evaluate("localStorage.removeItem('yuc_gist_v1'); localStorage.removeItem('yuc_my_anime_v1'); true");
+    await cdp.evaluate("localStorage.removeItem('yuc_gist_v1'); localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('__probe_ep_item'); true");
     const epMergedParts = epMerged.split('|');
     check(
       '同步合并不接受超界进度',

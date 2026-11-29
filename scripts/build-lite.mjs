@@ -5,6 +5,13 @@ import { pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
+// 首屏数据 = 全库中「最新一年」的条目。这条规则以前只活在本文件里，
+// check-data 现在也用它核对磁盘上的 anime-lite.js —— 单一来源，避免两处各写一遍再漂移。
+export function liteRows(all, endYear) {
+  const y = String(endYear);
+  return all.filter((x) => x.d && String(x.d).slice(0, 4) === y);
+}
+
 export async function buildLite() {
   const fullFile = path.join(ROOT, 'data', 'anime-data.js');
   const src = await readFile(fullFile, 'utf8');
@@ -17,8 +24,7 @@ export async function buildLite() {
   }
   const meta = JSON.parse(metaMatch[1]);
   const all = JSON.parse(src.slice(open, close + 1));
-  const endYear = String(meta.endYear);
-  const lite = all.filter((x) => x.d && String(x.d).slice(0, 4) === endYear);
+  const lite = liteRows(all, meta.endYear);
   const content = '// 由 scripts/build-lite.mjs 生成，请勿手动修改\n' +
     `window.ANIME_META = ${JSON.stringify(meta)};\n` +
     'window.ANIME_LITE = true;\n' +

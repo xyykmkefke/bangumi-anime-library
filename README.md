@@ -75,7 +75,7 @@ python -m http.server 8080
 │   ├── build-lite.mjs      # 生成首屏轻量数据
 │   ├── build-pinyin.mjs    # 补充拼音首字母搜索字段
 │   ├── genres.mjs          # 题材白名单与 tag 归一映射
-│   ├── check-data.mjs      # 数据质量校验
+│   ├── check-data.mjs      # 数据质量校验（含首屏 lite 与全库一致性）
 │   ├── verify.mjs          # 端到端验收（本地服务 + 无头浏览器）
 │   ├── check-release.mjs   # 发布一致性自检（版本 / 文档 / SW / tag）
 │   ├── contrast-audit.mjs  # 明暗主题文字对比度审计（WCAG AA）
@@ -102,7 +102,7 @@ npm run multi-tab     # 跨标签页一致性 + 生命周期（两个真实标�
 npm run cold-start    # 线上冷启动（首屏可交互 / 全库补齐耗时 / SW 是否真的装好）
 npm run perf          # 性能基线（FCP / 首屏可交互 / 交互响应 / 弱网），超预算退出码 1
 npm run audit         # 对比度审计；加 -- --check 作为门禁
-npm run check-data    # 数据质量校验
+npm run check-data    # 数据质量校验（含首屏 lite 与全库一致性）
 npm run doctor        # 发布一致性自检（版本 / 文档 / SW / tag）
 npm run tags          # 本地 / 远端 tag 完整性审计
 npm run smoke         # 发布后线上冒烟（需网络与 gh）
