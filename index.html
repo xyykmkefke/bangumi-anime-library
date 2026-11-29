@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.63">
+<meta name="version" content="1.6.64">
 <style>
   * { box-sizing: border-box; }
 
@@ -2496,7 +2496,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.63</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.64</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -6739,8 +6739,14 @@
     // 界面说「收藏 4 部」、导出提示说「已导出 5 部」、导入回来又说「跳过 1 条无效记录」。
     // 用户无从判断到底丢没丢东西。更糟的是导出的那份永远不可能被完整导入。
     // 那些 id 也不该在这里被「救回来」——库里没有它，导入端 skipped 计数就是证据。
+    // 全库未就绪时 byId 只有最近一年（首屏 lite 窗口，或全库加载失败——实测两个 CDN
+    // 与同源都不可达时 fullState 会停在 failed）。此时「不在 byId」不等于「库里没有这条」，
+    // 而是「目录还没到」。照旧按 byId 过滤，会把清单里的旧番整批当成幽灵：
+    // 探针实测清单 3 条（1 条最近一年 + 2 条旧番）只导出 1 条，提示还把另外 2 条
+    // 说成「不在当前数据库中」——用户读完会以为那是废记录，换设备导入后才发现真丢了。
+    // 条目自带状态/进度/时间戳，导出不需要目录；只有目录完整时才筛真正的幽灵。
     var ids = Object.keys(myMap).filter(function (id) {
-      return byId.has(id);
+      return fullReady ? byId.has(id) : true;
     }).map(function (id) {
       var entry = myMap[id] || {};
       return {
@@ -6877,7 +6883,11 @@
         raw.forEach(function (entry, index) {
           var isObj = entry && typeof entry === 'object';
           var id = String(isObj ? entry.id : entry);
-          if (!byId.has(id)) { skipped += 1; return; }
+          // 与导出同一条：全库未就绪时 byId 只有首屏，此时「不在 byId」不代表 id 无效。
+          // 直接跳过等于让「清缓存 / 离线 / 换设备后第一件事就是导入备份」丢掉全部旧番，
+          // 提示却只说「跳过 N 条无效记录」——用户以为备份里有废数据，实际是自己丢的。
+          // 目录完整时才把不认识的 id 当无效记录。
+          if (fullReady && !byId.has(id)) { skipped += 1; return; }
           var status = isObj && STATUS[entry.status] ? entry.status : 'done';
           var ep = Math.max(0, Math.round(Number(isObj && entry.ep) || 0));
           // 与 setEp 同一条上限：total 未知（0）时保留 9999 的宽松上限，

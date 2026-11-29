@@ -664,6 +664,17 @@ const CASES = [
     after: `      if (kind !== 'menu') keepCardFocus(actId, kind, actIndex);`,
     before: `      /* 缺陷态：render 之后不归还焦点 */`,
   },
+  // ---- 第三十八轮（2026-11-29）：全库未就绪时把「目录没到」当成「条目不存在」 ----
+  {
+    name: '全库未就绪时导出备份不丢条目',
+    after: `      return fullReady ? byId.has(id) : true;`,
+    before: `      return byId.has(id);`,
+  },
+  {
+    name: '全库未就绪时导入备份不跳过有效条目',
+    after: `          if (fullReady && !byId.has(id)) { skipped += 1; return; }`,
+    before: `          if (!byId.has(id)) { skipped += 1; return; }`,
+  },
 ];
 
 function run(cmd, args, opts = {}) {

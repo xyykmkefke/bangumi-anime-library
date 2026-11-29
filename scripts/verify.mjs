@@ -6714,6 +6714,128 @@ async function main() {
     })()`);
     check('跨年备份提示带年份', backupHint === 'shown|上次备份 2024/12/30', backupHint);
 
+    // 全库未就绪（首屏 lite 窗口，或全库数据源全部不可达）时，备份的导出与导入都不能丢条目。
+    // byId 这时只有最近一年，若把它当成「库的全部」，清单里的旧番会被整批当成幽灵：
+    // 导出缺条目、导入被报成「无效记录」。两种加载状态必须给出同一份内容——
+    // 清单是用户的数据，目录只是展示层。
+    //
+    // 制造「全库一直不到」不能靠断网或挡 URL：SW 缓存/磁盘缓存命中时它照样会就绪
+    // （实测有一次导出时未就绪、1 秒后却就绪，断言时红时绿）。这里在页面脚本执行前
+    // 替换 appendChild：凡是要插入 data/anime-data.js 的 <script> 一律不插，
+    // 加载器自己的超时与回退照常跑，状态稳定停在「未就绪」，与网络环境无关。
+    const liteBlock = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+        const origAppend = Node.prototype.appendChild;
+        Node.prototype.appendChild = function (node) {
+          if (node && node.tagName === 'SCRIPT' && /anime-data\\.js/.test(String(node.src || ''))) return node;
+          return origAppend.call(this, node);
+        };
+        // 新文档标记：旧文档在被销毁前也报告有卡片，只轮询卡片数会读到上一页的结果
+        window.__LITE_PROBE_DOC = 1;
+      })();`,
+    });
+    const liteBlockId = liteBlock.result.identifier;
+    const liteSeed = await cdp.evaluate(`(async () => {
+      const src = await (await fetch('data/anime-lite.js')).text();
+      const lite = JSON.parse(src.slice(src.indexOf('['), src.lastIndexOf(']') + 1));
+      const liteIds = new Set(lite.map((x) => String(x.i)));
+      const olds = (window.ANIME_DATA || []).filter((x) => !liteIds.has(String(x.i)));
+      if (!lite.length || olds.length < 4) return JSON.stringify({ err: 'no-sample' });
+      const now = Date.now();
+      const map = {};
+      const one = String(lite[0].i);
+      const a = String(olds[0].i);
+      const b = String(olds[1].i);
+      const c = String(olds[2].i);
+      const d = String(olds[3].i);
+      map[one] = { s: 'doing', t: now - 3000, ep: 1, u: now - 3000 };
+      map[a] = { s: 'done', t: now - 6000, ep: 2, u: now - 6000 };
+      map[b] = { s: 'want', t: now - 9000, ep: 0, u: now - 9000 };
+      localStorage.setItem('yuc_my_anime_v1', JSON.stringify(map));
+      localStorage.removeItem('yuc_deleted_v1');
+      return JSON.stringify({ one, a, b, c, d });
+    })()`).catch((e) => JSON.stringify({ err: e.message }));
+    let liteIds = null;
+    try { liteIds = JSON.parse(liteSeed); } catch {}
+    await cdp.send('Page.reload');
+    let liteCards = 0;
+    for (let i = 0; i < 120; i += 1) {
+      const r = await cdp.evaluate(`(() => ({
+        fresh: window.__LITE_PROBE_DOC === 1,
+        cards: document.querySelectorAll('#grid .card').length,
+      }))()`).catch(() => ({ fresh: false, cards: 0 }));
+      if (r && r.fresh === true && r.cards > 0) { liteCards = r.cards; break; }
+      await sleep(100);
+    }
+    const liteExport = await cdp.evaluate(`(async () => {
+      let captured = null;
+      const origCreate = URL.createObjectURL;
+      URL.createObjectURL = function (blob) {
+        const fr = new FileReader(); fr.onload = () => { captured = String(fr.result); }; fr.readAsText(blob);
+        return origCreate.call(URL, blob);
+      };
+      const origClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {};
+      const readyBefore = window.__FULL_DATA_READY === true;
+      const exp = document.getElementById('exportBtn');
+      if (exp) { exp.hidden = false; exp.click(); }
+      await new Promise((r) => setTimeout(r, 800));
+      URL.createObjectURL = origCreate;
+      HTMLAnchorElement.prototype.click = origClick;
+      let p = null; try { p = JSON.parse(captured); } catch (e) {}
+      const txt = (document.getElementById('toast').textContent || '');
+      return JSON.stringify({
+        readyBefore,
+        count: p && p.items ? p.items.length : -1,
+        ids: p && p.items ? p.items.map((x) => String(x.id)).sort() : [],
+        saysMissing: /不在当前数据库中/.test(txt),
+        toast: txt.slice(0, 100),
+      });
+    })()`).catch((e) => JSON.stringify({ err: e.message }));
+    let liteExp = {};
+    try { liteExp = JSON.parse(liteExport); } catch {}
+    const wantIds = liteIds && liteIds.one ? [liteIds.one, liteIds.a, liteIds.b].sort() : [];
+    check(
+      '全库未就绪时导出备份不丢条目',
+      liteCards > 0 && liteExp.readyBefore === false && wantIds.length === 3 &&
+      liteExp.count === 3 && JSON.stringify(liteExp.ids) === JSON.stringify(wantIds) &&
+      liteExp.saysMissing === false,
+      JSON.stringify({ cards: liteCards, want: wantIds, got: liteExp }),
+    );
+
+    // 导入用清单里没有的两条旧番：缺陷态下它们会被整条丢掉，正确的实现必须真的落盘
+    const liteImport = await cdp.evaluate(`(async () => {
+      const payload = { version: 3, items: [
+        { id: Number(${JSON.stringify(liteIds && liteIds.c || 0)}), status: 'want' },
+        { id: Number(${JSON.stringify(liteIds && liteIds.d || 0)}), status: 'want' },
+      ], deleted: {} };
+      const dt = new DataTransfer();
+      dt.items.add(new File([JSON.stringify(payload)], 'lite.json', { type: 'application/json' }));
+      const input = document.getElementById('fileInput');
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 900));
+      const map = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}');
+      const txt = (document.getElementById('toast').textContent || '');
+      return JSON.stringify({
+        ready: window.__FULL_DATA_READY === true,
+        hasC: !!map[${JSON.stringify(liteIds && liteIds.c || 0)}],
+        hasD: !!map[${JSON.stringify(liteIds && liteIds.d || 0)}],
+        added: /新增 2 部/.test(txt),
+        skipped: /跳过 \\d+ 条无效记录/.test(txt),
+        toast: txt.slice(0, 100),
+      });
+    })()`).catch((e) => JSON.stringify({ err: e.message }));
+    let liteImp = {};
+    try { liteImp = JSON.parse(liteImport); } catch {}
+    check(
+      '全库未就绪时导入备份不跳过有效条目',
+      liteImp.ready === false && liteImp.hasC === true && liteImp.hasD === true &&
+      liteImp.added === true && liteImp.skipped === false,
+      liteImport,
+    );
+    try { await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: liteBlockId }); } catch (e) { /* 已移除 */ }
+
     // 清空测试数据，避免污染用户清单
     await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_prefs_v1'); localStorage.removeItem('yuc_backup_v1'); localStorage.removeItem('yuc_continue_sort_v1'); localStorage.removeItem('yuc_dirty_v1'); localStorage.removeItem('yuc_deleted_v1'); localStorage.removeItem('yuc_gist_v1'); localStorage.removeItem('yuc_backup_warn_v1'); localStorage.removeItem('yuc_views_v1');");
   } finally {
