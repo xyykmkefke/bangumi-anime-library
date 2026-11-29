@@ -658,6 +658,12 @@ const CASES = [
     after: `      return parseRemotePayload(file.content);`,
     before: `      return parsePayload(file.content);`,
   },
+  // ---- 第三十七轮（2026-11-29）：卡片动作后焦点掉回 body ----
+  {
+    name: '卡片动作后焦点留在原处（加入/集数/移出清空）',
+    after: `      if (kind !== 'menu') keepCardFocus(actId, kind, actIndex);`,
+    before: `      /* 缺陷态：render 之后不归还焦点 */`,
+  },
 ];
 
 function run(cmd, args, opts = {}) {

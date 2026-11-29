@@ -4937,6 +4937,79 @@ async function main() {
     check('焦点在弹窗外时 Tab 被拉回弹窗内', trapEscape && trapEscape.inside === true,
       JSON.stringify(trapEscape));
 
+    // ⑥ 卡片动作后焦点必须留在原处。卡片是增量同步的（模板一变整块替换），
+    //    被点的按钮连同焦点一起消失，以前焦点会掉回 body：键盘用户每按一次
+    //    「＋」都要从页首重新 Tab 回来，「集数 +」连按第二次根本没反应。
+    //    三个场景：加入、集数 +、移出最后一条（列表清空 → 焦点交给空态）。
+    const cardFocus = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const activeDesc = () => {
+        const a = document.activeElement;
+        if (!a || a === document.body) return 'body';
+        const card = a.closest && a.closest('.card');
+        return (a.dataset && a.dataset.act ? a.dataset.act : a.id || a.className) +
+          (card ? '@' + card.dataset.id : '');
+      };
+      localStorage.removeItem('yuc_my_anime_v1');
+      localStorage.removeItem('yuc_deleted_v1');
+      localStorage.removeItem('yuc_prefs_v1');
+      history.replaceState(null, '', location.pathname + '#tab=all&y=all&s=all&v=grid');
+      return 'reset';
+    })()`).catch((e) => e.message);
+    await cdp.send('Page.reload');
+    for (let i = 0; i < 60; i += 1) {
+      if (await cdp.evaluate("window.__FULL_DATA_READY === true && document.querySelectorAll('#grid .card').length > 0").catch(() => false)) break;
+      await sleep(250);
+    }
+    const cardFocusOut = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const activeDesc = () => {
+        const a = document.activeElement;
+        if (!a || a === document.body) return 'body';
+        const card = a.closest && a.closest('.card');
+        return (a.dataset && a.dataset.act ? a.dataset.act : a.id || a.className) +
+          (card ? '@' + card.dataset.id : '');
+      };
+      const card = document.querySelector('#grid .card');
+      const id = card.dataset.id;
+      const toggle = card.querySelector('[data-act="toggle"]');
+      toggle.focus();
+      toggle.click();
+      await wait(300);
+      const afterToggle = activeDesc();
+      document.querySelectorAll('.tab')[1].click();
+      await wait(400);
+      const mineCard = document.querySelector('#grid .card[data-id="' + id + '"]');
+      let afterEp = 'no-card';
+      if (mineCard) {
+        const plus = mineCard.querySelector('[data-act="epplus"]');
+        if (plus) {
+          plus.focus();
+          plus.click();
+          await wait(300);
+          afterEp = activeDesc();
+        }
+      }
+      const nowCard = document.querySelector('#grid .card[data-id="' + id + '"]') || document.querySelector('#grid .card');
+      let afterRemove = 'no-card';
+      if (nowCard) {
+        const t = nowCard.querySelector('[data-act="toggle"]');
+        t.focus();
+        t.click();
+        await wait(400);
+        afterRemove = activeDesc();
+      }
+      return JSON.stringify({ id, afterToggle, afterEp, afterRemove,
+        left: document.querySelectorAll('#grid .card').length });
+    })()`).catch((e) => JSON.stringify({ err: e.message }));
+    const focusParsed = JSON.parse(cardFocusOut);
+    const focusOk = focusParsed.id &&
+      focusParsed.afterToggle === 'toggle@' + focusParsed.id &&
+      /^(epplus|epminus|epinput)@/.test(focusParsed.afterEp || '') &&
+      (focusParsed.afterEp || '').endsWith('@' + focusParsed.id) &&
+      focusParsed.left === 0 && focusParsed.afterRemove === 'empty';
+    check('卡片动作后焦点留在原处（加入/集数/移出清空）', !!focusOk, cardFocusOut);
+
     // ⑤ 无日期条目不能被塞进「周一」列当作真实排播。
     //    数据里确有「星门」这一条 d 为空，但 adoptData() 里 `.filter(x => x.d)`
     //    会把它挡在 DATA 之外 —— 所以「造一条无日期收藏再看日历」这条路在真实
