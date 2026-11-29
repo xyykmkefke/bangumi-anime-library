@@ -6836,6 +6836,77 @@ async function main() {
     );
     try { await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: liteBlockId }); } catch (e) { /* 已移除 */ }
 
+    // 详情打开着的时候全库到达：弹窗里的「上一部/下一部」与相似推荐都是按 DATA 算的，
+    // 若停在按 lite 算出来的那一屏，背景已经能翻 10438 部、弹窗的「上一部」却永远
+    // 写着「已是第一部」。此刻背景是 inert（点不到筛选），用户只能关掉重开才会更新。
+    // 造窗口的办法：Fetch 只把 anime-data.js 压慢 6s；先清 SW 与 CacheStorage，
+    // 否则 SW 命中缓存直接放行，窗口根本不存在。
+    await cdp.evaluate("(async () => { const rs = await navigator.serviceWorker.getRegistrations(); for (const r of rs) await r.unregister(); const ks = await caches.keys(); for (const k of ks) await caches.delete(k); return true; })()");
+    await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_prefs_v1'); localStorage.removeItem('yuc_deleted_v1'); true");
+    const FULL_DELAY_MS = 6000;
+    cdp.listeners.push((msg) => {
+      if (msg.method !== 'Fetch.requestPaused') return;
+      const { requestId, request } = msg.params;
+      const wait = /anime-data\.js/.test(request.url || '') ? FULL_DELAY_MS : 0;
+      setTimeout(() => { cdp.send('Fetch.continueRequest', { requestId }).catch(() => {}); }, wait);
+    });
+    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*anime-data.js*' }] });
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/?detail-window=1` });
+    let detailCards = 0;
+    for (let i = 0; i < 120; i += 1) {
+      const n = await cdp.evaluate("document.querySelectorAll('#grid .card').length").catch(() => 0);
+      if (n > 0) { detailCards = n; break; }
+      await sleep(80);
+    }
+    // 年份=全部 + 按时间升序：lite 的第一条不可能是全库的第一条（1990 年的就在库里），
+    // 所以「上一部」在只有 lite 时必然禁用，全库到达后必然可用——判据不需要猜数据。
+    const detailBefore = await cdp.evaluate(`(async () => {
+      const y = document.querySelector('#years [data-year="all"]');
+      if (y) y.click();
+      const s = document.getElementById('sort');
+      if (s) { s.value = 'date'; s.dispatchEvent(new Event('change', { bubbles: true })); }
+      const card = document.querySelector('#grid .card');
+      if (!card) return JSON.stringify({ err: 'no-card' });
+      card.click();
+      await new Promise((r) => setTimeout(r, 150));
+      const prev = document.getElementById('detailPrev');
+      return JSON.stringify({
+        id: card.dataset.id,
+        ready: window.__FULL_DATA_READY === true,
+        modalHidden: document.getElementById('modal').hidden,
+        prevDisabled: prev.disabled,
+        prevTitle: prev.title,
+      });
+    })()`).catch((e) => JSON.stringify({ err: e.message }));
+    let detailPre = {};
+    try { detailPre = JSON.parse(detailBefore); } catch {}
+    let detailReady = false;
+    for (let i = 0; i < 200; i += 1) {
+      detailReady = await cdp.evaluate('window.__FULL_DATA_READY === true').catch(() => false);
+      if (detailReady) break;
+      await sleep(150);
+    }
+    const detailAfter = await cdp.evaluate(`(() => {
+      const prev = document.getElementById('detailPrev');
+      return JSON.stringify({
+        ready: window.__FULL_DATA_READY === true,
+        modalHidden: document.getElementById('modal').hidden,
+        prevDisabled: prev.disabled,
+        prevTitle: prev.title,
+      });
+    })()`).catch((e) => JSON.stringify({ err: e.message }));
+    let detailPost = {};
+    try { detailPost = JSON.parse(detailAfter); } catch {}
+    check(
+      '全库到达后，打开中的详情重算「上一部/下一部」',
+      detailCards > 0 && detailPre.ready === false && detailPre.modalHidden === false &&
+      detailPre.prevDisabled === true && detailPost.ready === true &&
+      detailPost.modalHidden === false && detailPost.prevDisabled === false &&
+      /^上一部：/.test(detailPost.prevTitle || ''),
+      JSON.stringify({ cards: detailCards, before: detailPre, after: detailPost }),
+    );
+    await cdp.send('Fetch.disable').catch(() => {});
+
     // 清空测试数据，避免污染用户清单
     await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_prefs_v1'); localStorage.removeItem('yuc_backup_v1'); localStorage.removeItem('yuc_continue_sort_v1'); localStorage.removeItem('yuc_dirty_v1'); localStorage.removeItem('yuc_deleted_v1'); localStorage.removeItem('yuc_gist_v1'); localStorage.removeItem('yuc_backup_warn_v1'); localStorage.removeItem('yuc_views_v1');");
   } finally {

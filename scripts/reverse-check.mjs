@@ -675,6 +675,12 @@ const CASES = [
     after: `          if (fullReady && !byId.has(id)) { skipped += 1; return; }`,
     before: `          if (!byId.has(id)) { skipped += 1; return; }`,
   },
+  // ---- 第三十九轮（2026-11-29）：全库到达后不重算打开中的详情 ----
+  {
+    name: '全库到达后，打开中的详情重算「上一部/下一部」',
+    after: `    if (modalId) renderDetail(modalId);`,
+    before: `    /* 缺陷态：全库到达后只重画列表，不重算打开中的详情 */`,
+  },
 ];
 
 function run(cmd, args, opts = {}) {
