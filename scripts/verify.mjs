@@ -6959,20 +6959,34 @@ async function main() {
     }
     const hostileOut = await cdp.evaluate(`(async () => {
       const RAW = 'HostileTest "quote" <img src=x onerror="window.__pwned=1"> & <b>bold</b> | pipe';
-      const setQ = async (q) => {
-        const el = document.getElementById('search');
-        el.value = q;
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        await new Promise((r) => setTimeout(r, 320));
+      // 等状态而不是等时钟：CI 上 10439 条重排 + 搜索防抖会超过固定 320ms
+      // （实测 CI 里这一条曾因「卡片还没渲染出来」整条判红，本地却一直是绿的）
+      const waitFor = async (fn, limit) => {
+        const t0 = performance.now();
+        while (performance.now() - t0 < limit) {
+          if (fn()) return true;
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        return false;
       };
-      await setQ('HostileTest');
+      const el = document.getElementById('search');
+      // 搜索只在「全部番剧」里才覆盖全库；先把 tab 摆正，避免上一个用例留下的 mine 视图把它筛空
+      const allTab = document.querySelector('.tab[data-tab="all"]');
+      if (allTab) allTab.click();
+      el.value = 'HostileTest';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      await waitFor(() => {
+        const c = document.querySelector('#grid .card[data-id="999999001"]');
+        return !!c && c.querySelectorAll('.title mark').length > 0;
+      }, 5000);
       const card = document.querySelector('#grid .card[data-id="999999001"]');
       const cardTitle = card ? card.querySelector('.title') : null;
       const injected = document.querySelectorAll('#grid img[src="x"], #grid .title b').length;
       const marks = card ? card.querySelectorAll('.title mark').length : 0;
       // 详情：标题、相似推荐都不允许出现注入节点
       if (card) card.click();
-      await new Promise((r) => setTimeout(r, 200));
+      await waitFor(() => !document.getElementById('modal').hidden &&
+        document.getElementById('modalTitle').textContent !== '', 3000);
       const modalText = document.getElementById('modalTitle').textContent;
       const modalInjected = document.querySelectorAll('#modal img[src="x"], #modalTitle b').length;
       // 导出：CSV 的引号要成对加倍，Markdown 的竖线要转义
@@ -6988,9 +7002,9 @@ async function main() {
       // 先把它加入清单，导出才会有这一条
       if (card) { const tog = card.querySelector('[data-act="toggle"]'); if (tog) tog.click(); }
       document.getElementById('exportCsv').click();
-      await new Promise((r) => setTimeout(r, 500));
+      await waitFor(() => csv.length > 0, 3000);
       document.getElementById('exportMd').click();
-      await new Promise((r) => setTimeout(r, 500));
+      await waitFor(() => md.length > 0, 3000);
       URL.createObjectURL = origCreate;
       HTMLAnchorElement.prototype.click = origClick;
       return JSON.stringify({
