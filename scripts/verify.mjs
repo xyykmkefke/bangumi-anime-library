@@ -6907,6 +6907,98 @@ async function main() {
     );
     await cdp.send('Fetch.disable').catch(() => {});
 
+    // 第三方数据里的特殊字符：番名来自 Bangumi，构建脚本或 CDN 出问题时这些值不再可信。
+    // 每一条渲染路径都是字符串拼接进 innerHTML，任何一处漏 escapeHtml 就是从「标题显示错乱」
+    // 到「注入脚本」的同一类缺陷。这里注入一条带引号 / 尖括号 / & / 竖线的条目，
+    // 把卡片、搜索高亮、详情、CSV、Markdown 五条路径一次性钉住。
+    const hostileDoc = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+        const HOSTILE = {
+          i: 999999001,
+          cn: 'HostileTest "quote" <img src=x onerror="window.__pwned=1"> & <b>bold</b> | pipe',
+          n: 'Hostile Original <script>window.__pwned=2<\\/script>',
+          d: '2026-10-01', p: 'TV', g: '日本', e: 12, s: 7.7, tg: []
+        };
+        let val = null;
+        Object.defineProperty(window, 'ANIME_DATA', {
+          configurable: true,
+          get() { return val; },
+          set(v) {
+            if (Array.isArray(v) && !v.some((x) => String(x.i) === '999999001')) v.push(HOSTILE);
+            val = v;
+          },
+        });
+        window.__PROBE_HOSTILE_DOC = 1;
+      })();`,
+    });
+    const hostileId = hostileDoc.result.identifier;
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/?hostile=1` });
+    let hostileCards = 0;
+    for (let i = 0; i < 120; i += 1) {
+      const n = await cdp.evaluate("window.__PROBE_HOSTILE_DOC === 1 && document.querySelectorAll('#grid .card').length").catch(() => 0);
+      if (n > 0) { hostileCards = n; break; }
+      await sleep(100);
+    }
+    const hostileOut = await cdp.evaluate(`(async () => {
+      const RAW = 'HostileTest "quote" <img src=x onerror="window.__pwned=1"> & <b>bold</b> | pipe';
+      const setQ = async (q) => {
+        const el = document.getElementById('search');
+        el.value = q;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 320));
+      };
+      await setQ('HostileTest');
+      const card = document.querySelector('#grid .card[data-id="999999001"]');
+      const cardTitle = card ? card.querySelector('.title') : null;
+      const injected = document.querySelectorAll('#grid img[src="x"], #grid .title b').length;
+      const marks = card ? card.querySelectorAll('.title mark').length : 0;
+      // 详情：标题、相似推荐都不允许出现注入节点
+      if (card) card.click();
+      await new Promise((r) => setTimeout(r, 200));
+      const modalText = document.getElementById('modalTitle').textContent;
+      const modalInjected = document.querySelectorAll('#modal img[src="x"], #modalTitle b').length;
+      // 导出：CSV 的引号要成对加倍，Markdown 的竖线要转义
+      let csv = '', md = '';
+      const origCreate = URL.createObjectURL;
+      URL.createObjectURL = function (blob) {
+        if (!csv) { const fr = new FileReader(); fr.onload = () => { csv = String(fr.result); }; fr.readAsText(blob); }
+        else { const fr = new FileReader(); fr.onload = () => { md = String(fr.result); }; fr.readAsText(blob); }
+        return origCreate.call(URL, blob);
+      };
+      const origClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {};
+      // 先把它加入清单，导出才会有这一条
+      if (card) { const tog = card.querySelector('[data-act="toggle"]'); if (tog) tog.click(); }
+      document.getElementById('exportCsv').click();
+      await new Promise((r) => setTimeout(r, 500));
+      document.getElementById('exportMd').click();
+      await new Promise((r) => setTimeout(r, 500));
+      URL.createObjectURL = origCreate;
+      HTMLAnchorElement.prototype.click = origClick;
+      return JSON.stringify({
+        pwned: window.__pwned === undefined ? false : window.__pwned,
+        titleText: cardTitle ? cardTitle.textContent : null,
+        titleExact: cardTitle ? cardTitle.textContent === RAW : false,
+        injected, marks,
+        modalText: modalText.slice(0, 40),
+        modalExact: modalText === RAW,
+        modalInjected,
+        csvHasDoubledQuotes: csv.indexOf('""quote""') >= 0,
+        mdEscapedPipe: md.indexOf('\\\\|') >= 0,
+      });
+    })()`).catch((e) => JSON.stringify({ err: e.message }));
+    let hostileRes = {};
+    try { hostileRes = JSON.parse(hostileOut); } catch {}
+    check(
+      '第三方数据里的特殊字符不会变成 HTML（卡片 / 高亮 / 详情 / 导出）',
+      hostileCards > 0 && hostileRes.pwned === false && hostileRes.titleExact === true &&
+      hostileRes.injected === 0 && hostileRes.marks > 0 && hostileRes.modalExact === true &&
+      hostileRes.modalInjected === 0 && hostileRes.csvHasDoubledQuotes === true &&
+      hostileRes.mdEscapedPipe === true,
+      hostileOut,
+    );
+    try { await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: hostileId }); } catch (e) { /* 已移除 */ }
+
     // 清空测试数据，避免污染用户清单
     await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_prefs_v1'); localStorage.removeItem('yuc_backup_v1'); localStorage.removeItem('yuc_continue_sort_v1'); localStorage.removeItem('yuc_dirty_v1'); localStorage.removeItem('yuc_deleted_v1'); localStorage.removeItem('yuc_gist_v1'); localStorage.removeItem('yuc_backup_warn_v1'); localStorage.removeItem('yuc_views_v1');");
   } finally {
