@@ -10,13 +10,13 @@
 // 用法：npm run multi-tab
 // 退出码：0 全部通过；1 有不一致或出现 JS 异常
 
-import http from 'node:http';
 import { readFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { profileDir, disposeProfile } from './profile-dir.mjs';
 import { assertFlags, envChromePath } from './args.mjs';
+import { startStaticServer } from './static-server.mjs';
 
 
 // 这个工具不接受任何开关：拼错的参数会被直接拒绝（见 scripts/args.mjs）
@@ -26,16 +26,7 @@ const PORT = 8813;
 const CDP_PORT = 9359;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.json': 'application/json',
-  '.webmanifest': 'application/manifest+json',
-  '.css': 'text/css; charset=utf-8',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-};
+;
 
 const BROWSER = [
   envChromePath(),
@@ -50,31 +41,6 @@ const results = [];
 const record = (ok, name, detail) => {
   results.push({ ok, name, detail: detail || '' });
 };
-
-function startServer() {
-  const server = http.createServer(async (req, res) => {
-    try {
-      let pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
-      if (pathname === '/') pathname = '/index.html';
-      const file = path.join(ROOT, pathname);
-      const rel = path.relative(ROOT, file);
-      if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('forbidden');
-      const data = await readFile(file);
-      res.writeHead(200, {
-        'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
-        'Cache-Control': 'no-store',
-      });
-      res.end(data);
-    } catch {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Not Found');
-    }
-  });
-  return new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(PORT, '127.0.0.1', () => resolve(server));
-  });
-}
 
 function createCdp(ws) {
   let seq = 0;
@@ -136,7 +102,7 @@ async function main() {
   if (!BROWSER) throw new Error('未找到 Edge/Chrome（可用 CHROME_PATH 指定）');
   const profile = profileDir('multitab');
   await rm(profile, { recursive: true, force: true });
-  const server = await startServer();
+  const server = await startStaticServer(ROOT, PORT);
   let child = null;
   let a = null;
   let b = null;

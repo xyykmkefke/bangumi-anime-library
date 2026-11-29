@@ -2,13 +2,13 @@
 // 用法：node scripts/verify.mjs [--keep]
 // 退出码 0 表示全部通过，1 表示存在失败项
 
-import http from 'node:http';
 import { readFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { profileDir, killBrowserTree } from './profile-dir.mjs';
 import { assertFlags, envNumber, envChromePath } from './args.mjs';
+import { startStaticServer } from './static-server.mjs';
 
 
 // 参数校验先于一切：拼错的开关不能被当成「没传」（见 scripts/args.mjs）
@@ -31,19 +31,7 @@ const EDGE_CANDIDATES = [
   '/usr/bin/chromium',
 ].filter(Boolean);
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.webmanifest': 'application/manifest+json; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-};
+;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -51,36 +39,6 @@ function findBrowser() {
   const found = EDGE_CANDIDATES.find((p) => existsSync(p));
   if (!found) throw new Error('未找到 Edge/Chrome，可执行文件不存在');
   return found;
-}
-
-function startServer() {
-  // 注：加载期搜索（全库未就绪时的提示与结果收敛）不在本文件断言。
-  // 它依赖干净初始页态，且需要持续延迟 anime-data.js；塞进这个跑了上百个用例的
-  // 上下文里会被累积状态干扰，故独立为 scripts/check-loading-search.mjs（npm run check-loading）。
-  const server = http.createServer(async (req, res) => {
-    try {
-      const reqUrl = new URL(req.url, 'http://localhost');
-      let pathname = decodeURIComponent(reqUrl.pathname);
-
-      if (pathname === '/') pathname = '/index.html';
-      const file = path.join(ROOT, pathname);
-      const rel = path.relative(ROOT, file);
-      if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('forbidden');
-      const data = await readFile(file);
-      res.writeHead(200, {
-        'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
-        'Cache-Control': 'no-store',
-      });
-      res.end(data);
-    } catch {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Not Found');
-    }
-  });
-  return new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(PORT, '127.0.0.1', () => resolve(server));
-  });
 }
 
 async function getDebugPage() {
@@ -174,7 +132,7 @@ async function main() {
   const profile = profileDir('verify-' + process.pid + '-' + Date.now());
   await rm(profile, { recursive: true, force: true });
 
-  const server = await startServer();
+  const server = await startStaticServer(ROOT, PORT);
   let child = null;
   let ws = null;
 

@@ -4,13 +4,13 @@
 // 用法：node scripts/contrast-audit.mjs [--check]
 //   --check：不达标或任一状态审计失败时以 1 退出，可作为 CI 门禁
 
-import http from 'node:http';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { profileDir, disposeProfile } from './profile-dir.mjs';
 import { assertFlags, envChromePath } from './args.mjs';
+import { startStaticServer } from './static-server.mjs';
 
 
 // 参数校验先于一切：拼错的开关不能被当成「没传」（见 scripts/args.mjs）
@@ -32,19 +32,7 @@ const EDGE_CANDIDATES = [
   '/usr/bin/chromium',
 ].filter(Boolean);
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.webmanifest': 'application/manifest+json',
-  '.css': 'text/css; charset=utf-8',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-};
+;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -52,31 +40,6 @@ function findBrowser() {
   const found = EDGE_CANDIDATES.find((p) => existsSync(p));
   if (!found) throw new Error('未找到 Edge/Chrome');
   return found;
-}
-
-function startServer() {
-  const server = http.createServer(async (req, res) => {
-    try {
-      let pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
-      if (pathname === '/') pathname = '/index.html';
-      const file = path.join(ROOT, pathname);
-      const rel = path.relative(ROOT, file);
-      if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('forbidden');
-      const data = await readFile(file);
-      res.writeHead(200, {
-        'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
-        'Cache-Control': 'no-store',
-      });
-      res.end(data);
-    } catch {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Not Found');
-    }
-  });
-  return new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(PORT, '127.0.0.1', () => resolve(server));
-  });
 }
 
 async function getDebugPage() {
@@ -328,7 +291,7 @@ async function main() {
   const browser = findBrowser();
   const profile = profileDir('contrast');
   await rmSafe(profile);
-  const server = await startServer();
+  const server = await startStaticServer(ROOT, PORT);
   let child = null;
   let ws = null;
   let auditFailed = false;

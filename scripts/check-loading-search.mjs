@@ -4,13 +4,13 @@
 // 用法：node scripts/check-loading-search.mjs [--keep]
 // 退出码 0 = 通过；1 = 有失败项
 
-import http from 'node:http';
 import { readFile, rm } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { profileDir, disposeProfile } from './profile-dir.mjs';
 import { assertFlags, envChromePath } from './args.mjs';
+import { startStaticServer } from './static-server.mjs';
 
 
 // 这个工具不接受任何开关：拼错的参数会被直接拒绝（见 scripts/args.mjs）
@@ -30,62 +30,13 @@ const BROWSERS = [
   '/usr/bin/chromium',
 ].filter(Boolean);
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.webmanifest': 'application/manifest+json; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-};
+;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 全库数据持续延迟，直到显式清除。必须持续：加载期搜索本身会触发 loadFullData()，
 // 若只延迟一次，该请求会立即完成、窗口关闭，测不到加载期状态。
 const serverState = { delayMs: 0 };
-
-function startServer() {
-  const server = http.createServer(async (req, res) => {
-    try {
-      const reqUrl = new URL(req.url, 'http://localhost');
-      let pathname = decodeURIComponent(reqUrl.pathname);
-
-      if (pathname === '/__delay') {
-        serverState.delayMs = Math.min(Number(reqUrl.searchParams.get('ms') || 0), 20000);
-        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end(String(serverState.delayMs));
-        return;
-      }
-
-      if (pathname === '/') pathname = '/index.html';
-      const file = path.join(ROOT, pathname);
-      const rel = path.relative(ROOT, file);
-      if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('forbidden');
-
-      if (/anime-data\.js$/.test(pathname) && serverState.delayMs > 0) {
-        await new Promise((r) => setTimeout(r, serverState.delayMs));
-      }
-
-      const data = await readFile(file);
-      res.writeHead(200, {
-        'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
-        'Cache-Control': 'no-store',
-      });
-      res.end(data);
-    } catch {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Not Found');
-    }
-  });
-  return new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(PORT, '127.0.0.1', () => resolve(server));
-  });
-}
 
 async function getDebugPage() {
   for (let i = 0; i < 100; i += 1) {
@@ -171,7 +122,21 @@ async function main() {
 
   const profile = profileDir('loading-search');
   await rm(profile, { recursive: true, force: true });
-  const server = await startServer();
+  const server = await startStaticServer(ROOT, PORT, {
+    // /__delay 是测试专用路由：把全库数据的响应压慢，制造「首屏已出、全库未就绪」的窗口
+    before: (reqUrl, res) => {
+      if (reqUrl.pathname !== '/__delay') return false;
+      serverState.delayMs = Math.min(Number(reqUrl.searchParams.get('ms') || 0), 20000);
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(String(serverState.delayMs));
+      return true;
+    },
+    delay: async (pathname) => {
+      if (/anime-data\.js$/.test(pathname) && serverState.delayMs > 0) {
+        await new Promise((r) => setTimeout(r, serverState.delayMs));
+      }
+    },
+  });
   let child = null;
   let ws = null;
 

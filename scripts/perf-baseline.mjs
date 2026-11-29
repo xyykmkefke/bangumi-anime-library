@@ -3,13 +3,13 @@
 // 用法：node scripts/perf-baseline.mjs [--json]
 // 退出码 0 = 全部指标在预算内；1 = 有指标超预算
 
-import http from 'node:http';
 import { readFile, rm, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { profileDir, disposeProfile } from './profile-dir.mjs';
 import { assertFlags, envChromePath } from './args.mjs';
+import { startStaticServer } from './static-server.mjs';
 
 
 // 参数校验先于一切：拼错的开关不能被当成「没传」（见 scripts/args.mjs）
@@ -38,37 +38,9 @@ const BROWSERS = [
   '/usr/bin/chromium',
 ].filter(Boolean);
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.webmanifest': 'application/manifest+json; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-};
+;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function startServer() {
-  const server = http.createServer(async (req, res) => {
-    try {
-      let p = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
-      if (p === '/') p = '/index.html';
-      const file = path.join(ROOT, p);
-      const rel = path.relative(ROOT, file);
-      if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('forbidden');
-      const data = await readFile(file);
-      res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
-      res.end(data);
-    } catch {
-      res.writeHead(404).end('not found');
-    }
-  });
-  return new Promise((resolve) => server.listen(PORT, '127.0.0.1', () => resolve(server)));
-}
 
 async function getDebugPage() {
   for (let i = 0; i < 80; i += 1) {
@@ -135,7 +107,7 @@ async function main() {
   if (!browser) throw new Error('未找到 Edge/Chrome');
   const profile = profileDir('perf-baseline');
   await rm(profile, { recursive: true, force: true });
-  const server = await startServer();
+  const server = await startStaticServer(ROOT, PORT);
   let child = null;
   let ws = null;
 

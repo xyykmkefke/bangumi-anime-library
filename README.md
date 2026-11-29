@@ -81,6 +81,7 @@ python -m http.server 8080
 │   ├── contrast-audit.mjs  # 明暗主题文字对比度审计（WCAG AA）
 │   ├── check-tags.mjs      # 本地 / 远端 tag 完整性审计
 │   ├── profile-dir.mjs     # 浏览器 profile / 临时目录统一放 .loop/tmp
+│   ├── static-server.mjs   # 静态服务器（MIME / 路径穿越防护 / no-store）
 │   ├── smoke-release.mjs   # 发布后线上冒烟
 │   └── gh-push.mjs         # 经 gh api 发布 main 与版本标签
 ├── sw.js                   # Service Worker
