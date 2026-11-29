@@ -6847,6 +6847,24 @@ async function main() {
       JSON.stringify({ cards: liteCards, want: wantIds, got: liteExp }),
     );
 
+    // CSV / Markdown 要名字才拼得出每行，目录里没有的条目只能跳过——但跳过必须说出来。
+    // 全库没就绪时那 2 条旧番正是这种情况：以前静默只导出 1 行、提示也只说「1 部」。
+    const liteCsvMd = await cdp.evaluate(`(() => {
+      const read = (btn) => {
+        document.getElementById(btn).click();
+        return document.getElementById('toast').textContent || '';
+      };
+      return JSON.stringify({ csv: read('exportCsv'), md: read('exportMd') });
+    })()`).catch((e) => JSON.stringify({ err: e.message }));
+    let liteCsvMdRes = {};
+    try { liteCsvMdRes = JSON.parse(liteCsvMd); } catch {}
+    check(
+      '全库未就绪时 CSV / Markdown 说明少导出了几条',
+      /已导出 CSV：1 部（全库数据未就绪，另有 2 条暂无法导出）/.test(liteCsvMdRes.csv || '') &&
+      /已导出 Markdown：1 部（全库数据未就绪，另有 2 条暂无法导出）/.test(liteCsvMdRes.md || ''),
+      liteCsvMd,
+    );
+
     // 导入用清单里没有的两条旧番：缺陷态下它们会被整条丢掉，正确的实现必须真的落盘
     const liteImport = await cdp.evaluate(`(async () => {
       const payload = { version: 3, items: [

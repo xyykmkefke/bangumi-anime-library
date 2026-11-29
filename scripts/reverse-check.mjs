@@ -670,6 +670,15 @@ const CASES = [
     after: `      return fullReady ? byId.has(id) : true;`,
     before: `      return byId.has(id);`,
   },
+  // ---- 第四十二轮（2026-11-29）：CSV / Markdown 静默少导出 ----
+  {
+    name: '全库未就绪时 CSV / Markdown 说明少导出了几条',
+    after: `    if (!missing) return '';
+    return fullReady`,
+    before: `    if (!missing) return '';
+    return '';
+    return fullReady`,
+  },
   {
     name: '全库未就绪时导入备份不跳过有效条目',
     after: `          if (fullReady && !byId.has(id)) { skipped += 1; return; }`,

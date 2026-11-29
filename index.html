@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.66">
+<meta name="version" content="1.6.67">
 <style>
   * { box-sizing: border-box; }
 
@@ -2496,7 +2496,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.66</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.67</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -6718,6 +6718,16 @@
     });
   }
 
+  // CSV / Markdown 每行都要有名字，目录里没有的条目拼不出来，只能跳过——但跳过必须说出来：
+  // 全库没就绪时（首屏 lite，或两个 CDN 与同源都不可达）byId 只有最近一年，清单里的旧番
+  // 会被整批跳过；目录完整时跳过的才是真正的幽灵。两种原因分开说，别让用户以为导出的就是全部。
+  function exportGapNote(missing) {
+    if (!missing) return '';
+    return fullReady
+      ? '（另有 ' + missing + ' 条不在当前数据库中，未计入）'
+      : '（全库数据未就绪，另有 ' + missing + ' 条暂无法导出）';
+  }
+
   function csvCell(v) {
     var s = String(v == null ? '' : v);
     // 防止表格软件把以 = + - @ 开头的标题当成公式执行
@@ -6812,7 +6822,8 @@
     }).join('\r\n');
     download('我的番剧-' + stamp() + '.csv', csv, 'text/csv;charset=utf-8');
     markBackup();
-    toast('已导出 CSV：' + (rows.length - 1) + ' 部');
+    toast('已导出 CSV：' + (rows.length - 1) + ' 部' +
+      exportGapNote(Object.keys(myMap).length - (rows.length - 1)));
   });
 
   $('exportMd').addEventListener('click', function () {
@@ -6842,7 +6853,8 @@
     });
     download('我的番剧-' + stamp() + '.md', lines.join('\n'), 'text/markdown;charset=utf-8');
     markBackup();
-    toast('已导出 Markdown：' + ids.length + ' 部');
+    toast('已导出 Markdown：' + ids.length + ' 部' +
+      exportGapNote(Object.keys(myMap).length - ids.length));
   });
 
   $('importBtn').addEventListener('click', function () { $('fileInput').click(); });
