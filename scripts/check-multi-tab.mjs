@@ -1,8 +1,10 @@
-// 跨标签页一致性：同时开两个真实标签页，验证「一边改、另一边收到」与最终收敛。
+// 跨标签页一致性 + 生命周期：同时开两个真实标签页，验证「一边改、另一边收到」与最终收敛；
+// 再把标签冻结几秒后唤醒，确认数据与交互仍然可用。
 //
 // 为什么需要单独一个脚本：`verify` 里对跨标签页合并只用合成事件测过
 // （`window.dispatchEvent(new StorageEvent(...))`），而真实机制是浏览器只在**其他**
 // 文档里派发 storage 事件——合成事件能通过不代表真开两个标签也能通过。
+// 冻结/唤醒同理：冻结期间定时器与空闲回调会被挂起，只有真实的 lifecycle 事件能验出来。
 // 单文档测试无法覆盖，所以放在这里。
 //
 // 用法：npm run multi-tab
@@ -225,6 +227,36 @@ async function main() {
     record(mapA1 === mapB1 && mapA2 === mapB2 && mapA1 === mapA2,
       '两页清单收敛且稳定（无回写抖动）',
       `items=${Object.keys(JSON.parse(mapA1 || '{}')).length} stable=${mapA1 === mapA2}`);
+
+    // 生命周期：后台标签被冻结（移动端常见）再唤醒后，数据与交互都要还在。
+    // 冻结期间定时器/空闲回调会被挂起，若应用有「等某个回调才继续」的路径，
+    // 唤醒后会停在那里——这类问题在普通用例里永远看不到。
+    const beforeFreeze = await a.evaluate(`JSON.stringify({
+      ready: window.__FULL_DATA_READY === true,
+      cards: document.querySelectorAll('#grid .card').length
+    })`);
+    await a.send('Page.setWebLifecycleState', { state: 'frozen' });
+    await sleep(2500);
+    await a.send('Page.setWebLifecycleState', { state: 'active' });
+    await sleep(600);
+    const afterFreeze = await a.evaluate(`JSON.stringify({
+      ready: window.__FULL_DATA_READY === true,
+      cards: document.querySelectorAll('#grid .card').length
+    })`);
+    record(beforeFreeze === afterFreeze && JSON.parse(afterFreeze).ready === true,
+      '冻结 2.5s 再唤醒后数据与列表保持', `${beforeFreeze} → ${afterFreeze}`);
+
+    const afterFreezeInteraction = await a.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const link = document.querySelector('#grid .card-link');
+      if (!link) return 'no-card';
+      link.click();
+      await wait(500);
+      const open = !document.getElementById('modal').hidden;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      return open ? 'open' : 'closed';
+    })()`);
+    record(afterFreezeInteraction === 'open', '冻结唤醒后详情仍可打开', afterFreezeInteraction);
 
     const jsErrors = [...a.events, ...b.events].filter((e) => e.method === 'Runtime.exceptionThrown');
     record(jsErrors.length === 0, '无 JS 异常', String(jsErrors.length));
