@@ -681,6 +681,15 @@ const CASES = [
     after: `    if (modalId) renderDetail(modalId);`,
     before: `    /* 缺陷态：全库到达后只重画列表，不重算打开中的详情 */`,
   },
+  // ---- 第四十一轮（2026-11-29）：长按用例改轮询后，仍必须能被「长按失效」打红 ----
+  {
+    name: '长按卡片可快速修改追番状态',
+    after: `      lastLongPress = Date.now();
+      suppressClick = true;
+      pressOrigin = null;
+      openCardMenu(card);`,
+    before: `      /* 缺陷态：长按到点也不弹菜单 */`,
+  },
 ];
 
 function run(cmd, args, opts = {}) {

@@ -1566,6 +1566,9 @@ async function main() {
     );
 
     // 长按卡片：浮出快捷状态菜单，改状态不误开详情
+    // 定时器的 600ms 是下限，不是承诺：CI 上事件循环被抢占时回调会晚到（本机实测 611–622ms，
+    // 只剩 130ms 余量），固定等 750ms 偶发判「菜单没打开」。改成轮询到打开为止——
+    // 判据不变（仍是「600ms 后必须已打开」这一类能力），只是不再赌调度器准时。
     const longPressInfo = await cdp.evaluate(`(async () => {
       const card = document.querySelector('#grid .card');
       if (!card) return 'no-card';
@@ -1573,12 +1576,19 @@ async function main() {
       const stored = JSON.parse(localStorage.getItem('yuc_my_anime_v1')) || {};
       const beforeStatus = stored[id] ? stored[id].s : '';
       const target = beforeStatus === 'want' ? 'doing' : 'want';
+      const waitFor = async (fn, limit) => {
+        const t0 = performance.now();
+        while (performance.now() - t0 < limit) {
+          if (fn()) return true;
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        return false;
+      };
       card.dispatchEvent(new PointerEvent('pointerdown', {
         bubbles: true, pointerType: 'touch', clientX: 30, clientY: 30,
       }));
-      await new Promise((r) => setTimeout(r, 750));
       const menu = document.getElementById('cardMenu');
-      const opened = !menu.hidden;
+      const opened = await waitFor(() => !menu.hidden, 3000);
       const title = document.getElementById('cardMenuTitle').textContent;
       const opts = [...document.querySelectorAll('#cardMenuOpts [data-status]')];
       const active = document.querySelector('#cardMenuOpts [data-status].active');
@@ -1586,11 +1596,19 @@ async function main() {
       const modalStayedClosed = document.getElementById('modal').hidden;
       const btn = opts.find((b) => b.dataset.status === target);
       if (btn) btn.click();
-      await new Promise((r) => setTimeout(r, 250));
-      const after = JSON.parse(localStorage.getItem('yuc_my_anime_v1'))[id];
       const labels = { want: '想看', doing: '在看', done: '看完', drop: '弃番' };
+      // 落盘、菜单收起、卡片徽标、提示文案都是点击之后异步收敛的，一起轮询到位再判
+      await waitFor(() => {
+        const after = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')[id];
+        const cardNow = document.querySelector('#grid .card[data-id="' + id + '"]');
+        const badge = cardNow ? cardNow.querySelector('.badge.status') : null;
+        return !!after && after.s === target && menu.hidden && !!badge &&
+          badge.textContent === labels[target] &&
+          /已标记为/.test(document.getElementById('toast').textContent);
+      }, 3000);
+      const after = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')[id];
       const cardNow = document.querySelector('#grid .card[data-id="' + id + '"]');
-      const badge = cardNow ? cardNow.querySelector('.badge.status')?.textContent : '';
+      const badge = cardNow && cardNow.querySelector('.badge.status') ? cardNow.querySelector('.badge.status').textContent : '';
       return [
         opened, title !== '', opts.length, !!active, modalStayedClosed,
         after && after.s === target, menu.hidden, badge === labels[target],
