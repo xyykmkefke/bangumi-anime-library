@@ -337,16 +337,45 @@ async function main() {
     };
 
     for (const seed of SEEDS.slice(0, 2)) {
-      await cdp.evaluate(RUN(seed + 900, Math.min(STEPS, 30)), Math.min(STEPS, 30) * 120 + 20000);
-      const before = await stateFingerprint();
-      await cdp.evaluate("history.replaceState(null, '', location.pathname + location.search); true");
-      await cdp.send('Page.reload');
-      await sleep(1200);
-      if (!await waitReady(cdp)) throw new Error('刷新一致性检查时页面未就绪');
-      const after = await stateFingerprint();
-      const ok = before && before === after;
-      const problems = ok ? [] : [`刷新前后浏览状态不一致：${before} → ${after}`];
-      results.push({ seed: seed + 900, problems, last: ['刷新一致性'], label: '刷新一致性' });
+      // 这一阶段前面刚跑了 N × STEPS 步随机交互，浏览器/profile 已经被压了一阵。
+      // 就绪等待失败时**不能 throw**：那会把前面所有种子的结果一起丢掉，
+      // 输出只剩一句「检查异常」，看起来像整套跑挂了（实测 6×300 步时出现过一次，
+      // 拆成两组 3×300 又都通过——是长跑后的资源问题，不是产品问题）。
+      // 改成记一条失败结果继续跑，并带上诊断信息。
+      try {
+        await cdp.evaluate(RUN(seed + 900, Math.min(STEPS, 30)), Math.min(STEPS, 30) * 120 + 20000);
+        const before = await stateFingerprint();
+        await cdp.evaluate("history.replaceState(null, '', location.pathname + location.search); true");
+        await cdp.send('Page.reload');
+        await sleep(1200);
+        const ready = await waitReady(cdp, 160);
+        if (!ready) {
+          const diag = await cdp.evaluate(`JSON.stringify({
+            href: location.href.slice(-40),
+            rs: document.readyState,
+            cards: document.querySelectorAll('#grid .card').length,
+            ready: window.__FULL_DATA_READY === true,
+          })`).catch(() => 'no-dom');
+          results.push({
+            seed: seed + 900,
+            problems: ['刷新一致性检查时页面未就绪（' + diag + '）'],
+            last: ['刷新一致性'],
+            label: '刷新一致性',
+          });
+          continue;
+        }
+        const after = await stateFingerprint();
+        const ok = before && before === after;
+        const problems = ok ? [] : [`刷新前后浏览状态不一致：${before} → ${after}`];
+        results.push({ seed: seed + 900, problems, last: ['刷新一致性'], label: '刷新一致性' });
+      } catch (e) {
+        results.push({
+          seed: seed + 900,
+          problems: ['刷新一致性检查异常：' + String(e.message).slice(0, 80)],
+          last: ['刷新一致性'],
+          label: '刷新一致性',
+        });
+      }
     }
 
     const jsErrors = cdp.events.filter((e) => e.method === 'Runtime.exceptionThrown');
