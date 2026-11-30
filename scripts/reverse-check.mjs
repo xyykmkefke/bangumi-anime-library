@@ -679,6 +679,12 @@ const CASES = [
     return '';
     return fullReady`,
   },
+  // ---- 第四十六轮（2026-11-30）：卡片菜单收起后焦点掉到 body ----
+  {
+    name: `卡片菜单 Esc 收起后焦点回到「⋯」按钮`,
+    after: `    var hadFocusInside = cardMenu.contains(document.activeElement);`,
+    before: `    var hadFocusInside = false;`,
+  },
   // ---- 第四十五轮（2026-11-30）：远端远期墓碑删掉本地条目 ----
   {
     name: `远端的远期墓碑不采信（本地条目不因此被删）`,

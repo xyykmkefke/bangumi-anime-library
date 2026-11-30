@@ -21,7 +21,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#0a0b0d">
-<meta name="version" content="1.6.69">
+<meta name="version" content="1.6.70">
 <style>
   * { box-sizing: border-box; }
 
@@ -2496,7 +2496,7 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.69</span>
+  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.70</span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -6161,6 +6161,8 @@
   // ---- 卡片长按：浮出快捷状态菜单，省去先进详情再改状态 ----
   var cardMenu = $('cardMenu');
   var menuCardId = null;
+  // 打开菜单的那个控件：「⋯」按钮（键盘/鼠标）或长按的那张卡。收起时用它归还焦点。
+  var menuTrigger = null;
   var pressTimer = null;
   var pressOrigin = null;
   var lastLongPress = 0;
@@ -6168,8 +6170,17 @@
 
   function closeCardMenu() {
     if (cardMenu.hidden) return;
+    // 焦点在菜单里（键盘打开、或 Tab 进过菜单）时，收起后不能让它掉到 body：
+    // 详情、帮助、命令面板、设置、同步、筛选抽屉都做了焦点归还，卡片菜单此前漏了。
+    // 只在这种情形下归还——点页面别处收起菜单时抢焦点会更烦人。
+    var hadFocusInside = cardMenu.contains(document.activeElement);
+    var trigger = menuTrigger;
     cardMenu.hidden = true;
     menuCardId = null;
+    menuTrigger = null;
+    if (hadFocusInside && trigger && document.contains(trigger) && trigger.offsetParent !== null) {
+      trigger.focus();
+    }
   }
 
   function openCardMenu(card) {
@@ -6177,6 +6188,9 @@
     var item = byId.get(id);
     if (!item) return;
     menuCardId = id;
+    // 记下打开菜单的控件（「⋯」按钮或长按的那张卡），收起时把焦点还回去
+    var active = document.activeElement;
+    menuTrigger = active && active !== document.body && !cardMenu.contains(active) ? active : card;
     var entry = myMap[id];
     $('cardMenuTitle').textContent = item.cn || item.n || '未知番剧';
     $('cardMenuOpts').innerHTML = STATUS_ORDER.map(function (s) {

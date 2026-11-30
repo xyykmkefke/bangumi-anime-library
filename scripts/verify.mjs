@@ -1668,6 +1668,39 @@ async function main() {
     })()`);
     check('卡片「⋯」按钮可打开快捷菜单', menuBtnInfo === 'true|true|4', menuBtnInfo);
 
+    // 焦点在卡片菜单里时按 Esc 收起：焦点必须回到「⋯」按钮，而不是掉到 body。
+    // 详情、帮助、命令面板、设置、同步、筛选抽屉都做了焦点归还，卡片菜单此前漏了。
+    const menuEscFocus = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const card = document.querySelector('#grid .card');
+      if (!card) return JSON.stringify({ err: 'no-card' });
+      const btn = card.querySelector('[data-act="menu"]');
+      const menu = document.getElementById('cardMenu');
+      menu.hidden = true;
+      btn.focus();
+      btn.click();
+      for (let i = 0; i < 20 && menu.hidden; i += 1) await wait(50);
+      if (menu.hidden) return JSON.stringify({ err: 'menu-not-open' });
+      // Tab 进菜单（这里直接聚焦第一个按钮，等价于键盘 Tab 一步）
+      const first = menu.querySelector('button');
+      if (first) first.focus();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await wait(150);
+      const after = document.activeElement;
+      return JSON.stringify({
+        menuHidden: menu.hidden,
+        onTrigger: after === btn,
+        tag: after ? after.tagName : 'NONE',
+      });
+    })()`).catch((e) => JSON.stringify({ err: e.message }));
+    let menuEscRes = {};
+    try { menuEscRes = JSON.parse(menuEscFocus); } catch {}
+    check(
+      '卡片菜单 Esc 收起后焦点回到「⋯」按钮',
+      menuEscRes.menuHidden === true && menuEscRes.onTrigger === true,
+      menuEscFocus,
+    );
+
     // 长按菜单「移出我的番剧」：删除收藏后从列表消失，随后恢复以免影响后续断言
     const removeInfo = await cdp.evaluate(`(async () => {
       const card = document.querySelector('#grid .card');
