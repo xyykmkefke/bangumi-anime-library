@@ -83,6 +83,7 @@ if (remoteRaw !== null) {
 const names = [...new Set([...local.keys(), ...remote.keys()])]
   .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 const issues = [];
+const notes = [];
 for (const name of names) {
   const l = local.get(name);
   const r = remote.get(name);
@@ -94,11 +95,20 @@ for (const name of names) {
     issues.push({ name, kind: 'target', detail: `本地 ${l.peeled.slice(0, 7)} ≠ 远端 ${remotePeeled.slice(0, 7)}` });
   }
   if (l.type !== remoteType) {
-    issues.push({ name, kind: 'type', detail: `本地 ${l.type} ≠ 远端 ${remoteType}` });
+    // 本地轻量 / 远端注释、但指向同一个提交：这不是错误，是「本机取不回注释标签对象」时的
+    // 合法形态——`git tag -a` 要求那个 tag 对象在本地，而 gh-push 重建的提交对象常常只能
+    // 单独取回（v1.6.68 就是这样：`git update-ref` 也拒绝写不存在的对象）。
+    // 它不改变任何语义（tag → 同一提交），因此只记一条说明；指向别的提交由 target 检查兜住。
+    if (l.type === 'commit' && l.peeled === remotePeeled) {
+      notes.push({ name, detail: `本地轻量 / 远端注释，指向同一提交 ${l.peeled.slice(0, 7)}` });
+    } else {
+      issues.push({ name, kind: 'type', detail: `本地 ${l.type} ≠ 远端 ${remoteType}` });
+    }
   }
 }
 
 console.log(`tag 审计：本地 ${local.size}，远端 ${remote.size}，共 ${names.length}`);
+for (const n of notes) console.log(`  · ${n.name} [type] ${n.detail}（按一致处理）`);
 for (const it of issues) console.log(`  ✗ ${it.name} [${it.kind}] ${it.detail}`);
 if (!issues.length) console.log('  ✓ 全部一致');
 else console.log(`\n结果：${issues.length} 处不一致${STRICT ? '' : '（默认只报告；--strict 以 1 退出）'}`);
