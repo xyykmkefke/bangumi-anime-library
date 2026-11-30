@@ -5452,6 +5452,15 @@
 
   // ---- 头部“更多”菜单 ----
   function closeMenus(except) {
+    // 三个弹出菜单各有自己的触发按钮；收起时若焦点正落在菜单里（键盘 Tab 进去后按 Esc），
+    // 必须还给对应按钮——否则焦点掉到 body，下一次 Tab 从页首开始。
+    // 与卡片菜单同一判据：只在焦点原本就在菜单里时才归还，点页面别处收起不抢焦点。
+    var owned = [['moreMenu', 'moreBtn'], ['mineMore', 'mineMoreBtn'], ['viewsMenu', 'viewsBtn']];
+    var restore = null;
+    owned.forEach(function (pair) {
+      var el = $(pair[0]);
+      if (el && el !== except && !el.hidden && el.contains(document.activeElement)) restore = $(pair[1]);
+    });
     ['moreMenu', 'mineMore', 'viewsMenu'].forEach(function (id) {
       var el = $(id);
       if (el && el !== except) el.hidden = true;
@@ -5459,6 +5468,7 @@
     $('moreBtn').setAttribute('aria-expanded', 'false');
     $('mineMoreBtn').setAttribute('aria-expanded', 'false');
     $('viewsBtn').setAttribute('aria-expanded', 'false');
+    if (restore && document.contains(restore) && restore.offsetParent !== null) restore.focus();
   }
 
   $('moreBtn').addEventListener('click', function (e) {

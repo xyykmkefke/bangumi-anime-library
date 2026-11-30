@@ -1701,6 +1701,45 @@ async function main() {
       menuEscFocus,
     );
 
+    // 三个弹出菜单（「更多」/「我的番剧·更多」/「视图」）同理：Tab 进菜单后按 Esc 收起，
+    // 焦点要回到各自的触发按钮，而不是掉到 body。
+    const popMenuEsc = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      // 「视图」按钮在高级筛选条里，mine tab 下整条是 display:none——先摆回「全部番剧」，
+      // 否则按钮不可见、offsetParent 为 null，归还逻辑按设计跳过（那不叫丢焦点）。
+      // 测完把 tab 切回去：后面的用例（长按菜单「移出」）依赖「第一张卡已经收藏」这个状态，
+      // 而我切 tab 会换掉列表里的第一张卡。
+      const prevTab = document.querySelector('.tab.active') ? document.querySelector('.tab.active').dataset.tab : 'all';
+      const all = document.querySelector('.tab[data-tab="all"]');
+      if (all) all.click();
+      await wait(250);
+      const pairs = [['moreBtn', 'moreMenu'], ['viewsBtn', 'viewsMenu']];
+      const out = [];
+      for (const [btnId, menuId] of pairs) {
+        const btn = document.getElementById(btnId);
+        const menu = document.getElementById(menuId);
+        if (!btn || !menu) { out.push(btnId + ':missing'); continue; }
+        if (btn.offsetParent === null) { out.push(btnId + ':hidden'); continue; }
+        menu.hidden = true;
+        btn.focus();
+        btn.click();
+        for (let i = 0; i < 20 && menu.hidden; i += 1) await wait(50);
+        if (menu.hidden) { out.push(btnId + ':not-open'); continue; }
+        const item = menu.querySelector('button');
+        if (item) item.focus();
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await wait(120);
+        out.push(btnId + ':' + (document.activeElement === btn ? 'ok' : 'lost'));
+      }
+      if (prevTab && prevTab !== 'all') {
+        const back = document.querySelector('.tab[data-tab="' + prevTab + '"]');
+        if (back) back.click();
+        await wait(200);
+      }
+      return out.join('|');
+    })()`).catch((e) => 'err:' + e.message);
+    check('「更多」/「视图」菜单 Esc 收起后焦点回到各自按钮', popMenuEsc === 'moreBtn:ok|viewsBtn:ok', popMenuEsc);
+
     // 长按菜单「移出我的番剧」：删除收藏后从列表消失，随后恢复以免影响后续断言
     const removeInfo = await cdp.evaluate(`(async () => {
       const card = document.querySelector('#grid .card');

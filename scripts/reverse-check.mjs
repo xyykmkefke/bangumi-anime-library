@@ -679,6 +679,12 @@ const CASES = [
     return '';
     return fullReady`,
   },
+  // ---- 第四十七轮（2026-11-30）：三个弹出菜单收起后焦点掉到 body ----
+  {
+    name: `「更多」/「视图」菜单 Esc 收起后焦点回到各自按钮`,
+    after: `    if (restore && document.contains(restore) && restore.offsetParent !== null) restore.focus();`,
+    before: `    /* 缺陷态：收起菜单不归还焦点 */`,
+  },
   // ---- 第四十六轮（2026-11-30）：卡片菜单收起后焦点掉到 body ----
   {
     name: `卡片菜单 Esc 收起后焦点回到「⋯」按钮`,
