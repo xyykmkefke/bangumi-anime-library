@@ -34,9 +34,10 @@ const label = {
   leak: '缓存字段泄漏',
   alias: '别名字段异常',
   lite: '首屏数据与全库不一致',
+  meta: 'META 与数据不一致',
 };
 const issues = {
-  duplicate: [], date: [], score: [], eps: [], title: [], id: [], genre: [], leak: [], alias: [], lite: [],
+  duplicate: [], date: [], score: [], eps: [], title: [], id: [], genre: [], leak: [], alias: [], lite: [], meta: [],
 };
 const seen = new Map();
 
@@ -75,6 +76,26 @@ data.forEach((x, idx) => {
     }
   }
 });
+
+// ---- META 与条目本身必须对得上 ----
+// count 与 startYear / endYear 不是装饰：年份胶囊的范围直接取自这两个年份
+// （applyStateMap 只接受 startYear..endYear 之间的 y），count 则出现在「共 N 部」
+// 一类文案里。v1.6.36 那次的现场就是 META.count 写着 10438、界面实际 10437——
+// 数据被删过一条而 META 没跟着变，这类漂移在逐条校验里完全看不见。
+if (meta) {
+  if (Number(meta.count) !== data.length) {
+    issues.meta.push(`count=${meta.count} ≠ 条目数 ${data.length}`);
+  }
+  const years = data.map((x) => Number(String(x.d || '').slice(0, 4))).filter((y) => y > 0);
+  if (years.length) {
+    const minY = Math.min(...years);
+    const maxY = Math.max(...years);
+    if (Number(meta.startYear) !== minY) issues.meta.push(`startYear=${meta.startYear} ≠ 最早条目 ${minY}`);
+    if (Number(meta.endYear) !== maxY) issues.meta.push(`endYear=${meta.endYear} ≠ 最新条目 ${maxY}`);
+    const outside = years.filter((y) => y < Number(meta.startYear) || y > Number(meta.endYear)).length;
+    if (outside) issues.meta.push(`${outside} 条日期在 startYear..endYear 之外`);
+  }
+}
 
 // ---- 首屏轻量数据：必须就是全库按「最新一年」切出来的同一份内容 ----
 // 以前这里只校验全库，lite 漂了没有任何门禁：漏跑 build-lite、抓取中断、手改全库，
