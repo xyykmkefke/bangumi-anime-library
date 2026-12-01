@@ -2,7 +2,7 @@
 // 用法：node scripts/check-tags.mjs [--strict]
 // 默认只报告；--strict 有不一致时以 1 退出。需要网络与 origin。
 import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { assertFlags, envBool } from './args.mjs';
 
@@ -80,10 +80,36 @@ if (remoteRaw !== null) {
   }
 }
 
-const names = [...new Set([...local.keys(), ...remote.keys()])]
-  .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 const issues = [];
 const notes = [];
+
+// 当前版本号必须真的发布过：版本五处升了、代码也推了，却漏建标签时，
+// 应用会按 `@v<version>` 去 CDN 拉全库（index.html 的 fullDataSources），标签不存在就是 404，
+// 线上只能白跑两个 CDN 再回退本站。下面那个逐条比对只覆盖「两边都存在的标签」，
+// 缺的那条两边都没有，恰恰查不出来——v1.6.71 就这样带着 warn 上线了。
+const versionTag = 'v' + JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+if (!local.has(versionTag) && !remote.has(versionTag)) {
+  issues.push({
+    name: versionTag,
+    kind: 'missing-version',
+    detail: '当前版本号没有标签（发布未完成：CDN 会 404）',
+  });
+} else if (remote.has(versionTag)) {
+  // 标签在、Release 不在同样算发布链断了：Release 是发布记录的唯一入口
+  try {
+    ghJson([`repos/${REPO}/releases/tags/${versionTag}`]);
+  } catch (e) {
+    const msg = String(e.stderr || e.message || '');
+    issues.push({
+      name: versionTag,
+      kind: /404|Not Found/i.test(msg) ? 'missing-release' : 'release-unreadable',
+      detail: /404|Not Found/i.test(msg) ? '远端缺 Release' : '无法确认 Release 是否存在',
+    });
+  }
+}
+
+const names = [...new Set([...local.keys(), ...remote.keys()])]
+  .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 for (const name of names) {
   const l = local.get(name);
   const r = remote.get(name);

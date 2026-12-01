@@ -105,7 +105,7 @@ npm run perf          # 性能基线（FCP / 首屏可交互 / 交互响应 / �
 npm run audit         # 对比度审计；加 -- --check 作为门禁
 npm run check-data    # 数据质量校验（含首屏 lite 与全库一致性）
 npm run doctor        # 发布一致性自检（版本 / 文档 / SW / tag）
-npm run tags          # 本地 / 远端 tag 完整性审计
+npm run tags          # tag 完整性审计（含当前版本 tag / Release 是否存在）
 npm run smoke         # 发布后线上冒烟（需网络与 gh）
 npm run build-lite    # 重新生成首屏轻量数据
 npm run build-pinyin  # 补充拼音首字母（需先 npm install）
