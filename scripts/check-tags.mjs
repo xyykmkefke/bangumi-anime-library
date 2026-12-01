@@ -60,6 +60,15 @@ if (remoteRaw !== null) {
       refs.push(...batch);
       if (batch.length < 100) break;
     }
+    // 「注释标签指向哪个提交」用一次 /tags 列表批量取，不再逐个 /git/tags/{sha} 解析：
+    // 79 个标签逐个解析要 80 次请求、三分钟，且任何一次请求抖动整轮审计就以 2 退出。
+    // /tags 对注释标签返回的正是它的 peeled 提交，对轻量标签返回提交本身（两者都实测过）。
+    const commits = new Map();
+    for (let page = 1; page <= 20; page += 1) {
+      const batch = ghJson([`repos/${REPO}/tags?per_page=100&page=${page}`]);
+      for (const t of batch) commits.set(t.name, (t.commit && t.commit.sha) || null);
+      if (batch.length < 100) break;
+    }
     remote = new Map();
     for (const ref of refs) {
       const name = ref.ref.replace(/^refs\/tags\//, '');
@@ -69,7 +78,8 @@ if (remoteRaw !== null) {
       // （v1.6.29 是远端唯一的轻量标签，一直被误报，`--strict` 会因此以 1 退出）。
       let peeled = null;
       if (ref.object.type === 'tag') {
-        peeled = ghJson([`repos/${REPO}/git/tags/${ref.object.sha}`]).object.sha;
+        // 列表接口与 refs 短暂不同步（或标签刚建完）时退回逐个解析，宁可慢也不要漏判
+        peeled = commits.get(name) || ghJson([`repos/${REPO}/git/tags/${ref.object.sha}`]).object.sha;
       }
       remote.set(name, { direct: ref.object.sha, peeled });
     }
