@@ -169,6 +169,17 @@ async function main() {
     await cdp.send('Runtime.enable');
     await cdp.send('Page.enable');
 
+    // 下载一律收进项目内：导出类用例若漏了 stub，文件也只落 .loop/tmp/verify-dl，
+    // 不会再写进用户 Downloads。末尾「真下载」用例会重设同一个目录。
+    const earlyDlDir = path.join(ROOT, '.loop', 'tmp', 'verify-dl');
+    await mkdir(earlyDlDir, { recursive: true });
+    try {
+      await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: earlyDlDir })
+        .catch(async () => { await cdp.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: earlyDlDir }); });
+    } catch (err) {
+      console.log(`提示：设置下载目录失败（导出用例可能落到默认下载目录）: ${err && err.message ? err.message : err}`);
+    }
+
     // 每次刷新后等待完整数据补齐，避免分层加载影响后续断言
     const sendRaw = cdp.send;
     cdp.send = async (method, params = {}) => {
@@ -1442,12 +1453,22 @@ async function main() {
     await sleep(300);
 
     // 导出：CSV / Markdown 均有反馈
-    await cdp.evaluate("document.getElementById('exportCsv').click()");
-    await sleep(250);
-    const csvToast = await cdp.evaluate("document.getElementById('toast').textContent");
-    await cdp.evaluate("document.getElementById('exportMd').click()");
-    await sleep(250);
-    const mdToast = await cdp.evaluate("document.getElementById('toast').textContent");
+    // 这里只验 toast 文案，不需要真的落盘。早先直接点按钮，导出会落到浏览器默认下载目录
+    // （Windows 上是用户的 Downloads），每轮 verify 都在用户目录里堆「我的番剧-*.csv」。
+    // 真下载由套件末尾「导出真的落地成文件」那条负责，那里已把 downloadPath 指到项目内。
+    const exportToast = async (id) => {
+      await cdp.evaluate(`(() => {
+        window.__origAnchorClick = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function () {};
+        document.getElementById(${JSON.stringify(id)}).click();
+      })()`);
+      await sleep(250);
+      const text = await cdp.evaluate("document.getElementById('toast').textContent");
+      await cdp.evaluate("HTMLAnchorElement.prototype.click = window.__origAnchorClick; delete window.__origAnchorClick;");
+      return text;
+    };
+    const csvToast = await exportToast('exportCsv');
+    const mdToast = await exportToast('exportMd');
     check('可导出 CSV 与 Markdown', /CSV：2 部/.test(csvToast) && /Markdown：2 部/.test(mdToast), `${csvToast} / ${mdToast}`);
 
     // 导出后记录备份时间：提示从「尚未备份」变为「上次备份 M/D」
