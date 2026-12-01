@@ -8057,6 +8057,28 @@
 
   // 其他标签页改了清单：按 updatedAt 合并而不是整份覆盖，避免后写的一方吞掉对方的改动
   window.addEventListener('storage', function (e) {
+    // 另一个标签页改了同步配置（断开 / 换令牌 / 换 Gist）：本页必须跟着换代。
+    // 世代号是每个标签页各自的内存变量，拦不住别的标签页——A 里点「断开」只清了
+    // A 的世代号，B 里在途的那次同步回来后照样 saveSyncCfg，把 A 刚删掉的令牌
+    // 整份写回磁盘；A 界面说「已断开」，刷新一下又连上了。与单页内「断开」同一条
+    // 理由，跨标签页这条入口要由 storage 事件来推进世代号。
+    if (e.key === GIST_KEY) {
+      var prevCfg = syncCfg || {};
+      var nextCfg = loadSyncCfg();
+      var cfgSwitched = (prevCfg.token || '') !== (nextCfg.token || '') ||
+        (prevCfg.gistId || '') !== (nextCfg.gistId || '');
+      syncCfg = nextCfg;
+      if (cfgSwitched) {
+        cfgEpoch += 1;
+        if (syncCfgCorrupt) setSyncStatus('同步配置读取失败（另一个标签页写入的内容无法解析），重新填写令牌即可恢复', 'err');
+        else if (nextCfg.token) setSyncStatus('同步配置已在另一个标签页更新', '');
+        else setSyncStatus('已断开（另一个标签页）', '');
+      } else {
+        // 只更新了 lastSync 之类的字段：不换代，只刷新状态条
+        renderSyncState();
+      }
+      return;
+    }
     if (e.key !== STORAGE_KEY && e.key !== DEL_KEY) return;
     var disk = loadMine();
     var diskDeleted = loadDeleted();

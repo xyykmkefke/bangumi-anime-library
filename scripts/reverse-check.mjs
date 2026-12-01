@@ -691,6 +691,12 @@ const CASES = [
     after: `    var hadFocusInside = cardMenu.contains(document.activeElement);`,
     before: `    var hadFocusInside = false;`,
   },
+  // ---- 第四十六轮（2026-12-01）：另一个标签页断开后令牌被在途同步写回 ----
+  {
+    name: `另一标签页断开后本页在途同步不把 Token 写回`,
+    after: `    if (e.key === GIST_KEY) {`,
+    before: `    if (false && e.key === GIST_KEY) {`,
+  },
   // ---- 第四十五轮（2026-11-30）：远端远期墓碑删掉本地条目 ----
   {
     name: `远端的远期墓碑不采信（本地条目不因此被删）`,

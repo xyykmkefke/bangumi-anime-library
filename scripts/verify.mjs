@@ -4266,6 +4266,26 @@ async function main() {
     check('断开同步后在途请求不把 Token 写回', epochOut.stillClear && !epochOut.leaked, epochOut);
     await cdp.evaluate("localStorage.removeItem('yuc_gist_v1')");
 
+    // 另一个标签页断开：本页在途同步同样不得把 Token 写回。
+    // 世代号是每个标签页各自的内存变量——A 里点「断开」只清了 A 的，B 的在途同步
+    // 回来后照样 saveSyncCfg，把 A 刚删掉的令牌整份写回磁盘；A 界面说「已断开」，
+    // 刷新一下又连上了。这里走真实的 storage 事件路径模拟「另一个标签页删除配置」。
+    await cdp.send('Page.reload');
+    await sleep(2000);   // 启动 1.2s 后才第一次 syncNow，留到 2s 确保请求已在途
+    const crossTabCfg = await cdp.evaluate(`(async () => {
+      const old = localStorage.getItem('yuc_gist_v1');
+      localStorage.removeItem('yuc_gist_v1');
+      window.dispatchEvent(new StorageEvent('storage', {
+        key: 'yuc_gist_v1', oldValue: old, newValue: null, storageArea: localStorage
+      }));
+      const stateHidden = document.getElementById('syncState').hidden;
+      await new Promise((r) => setTimeout(r, 6000));
+      const raw = localStorage.getItem('yuc_gist_v1') || '';
+      return { stateHidden, cleared: !raw, leaked: raw.indexOf('ghp_secret_probe') >= 0 };
+    })()`);
+    check('另一标签页断开后本页不再显示同步已开启', crossTabCfg.stateHidden, crossTabCfg);
+    check('另一标签页断开后本页在途同步不把 Token 写回', crossTabCfg.cleared && !crossTabCfg.leaked, crossTabCfg);
+
     // 同步在途时改写令牌：在途请求不得把旧配置写回磁盘。
     // 世代号原先只在「断开」时递增；改令牌/换 Gist 走的是同一条回写路径，
     // 旧配置（含旧令牌）会在在途同步完成时整份覆盖刚保存的新配置，
