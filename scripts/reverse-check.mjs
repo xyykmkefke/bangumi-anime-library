@@ -691,6 +691,12 @@ const CASES = [
     after: `    var hadFocusInside = cardMenu.contains(document.activeElement);`,
     before: `    var hadFocusInside = false;`,
   },
+  // ---- 第四十七轮（2026-12-01）：全库加载失败时深链无声挂起 ----
+  {
+    name: `全库数据加载失败时，深链给出说明而不是静默`,
+    after: `    if (pendingDetail) toast('全库数据加载失败，暂时无法打开链接里的番剧；可点「重新加载」后再试');`,
+    before: `    /* 缺陷态：全库失败时深链无声挂起 */`,
+  },
   // ---- 第四十六轮（2026-12-01）：另一个标签页断开后令牌被在途同步写回 ----
   {
     name: `另一标签页断开后本页在途同步不把 Token 写回`,

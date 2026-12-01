@@ -4484,6 +4484,42 @@ async function main() {
     }
     check('无效深链不打开、不留在地址栏', liveOk && bootOk, `live=${ghostLive} boot=${ghostBoot}`);
 
+    // 全库数据源全部失败时的深链：既打不开，也不能静默。
+    // 这是深链结算的第三种状态——数据没就绪、而且等不到了：此时无法判断 id 是否存在，
+    // 所以保留 d=（重新加载成功后仍会打开），但必须说一句「暂时打不开」。
+    const failBlock = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+        const origAppend = Node.prototype.appendChild;
+        Node.prototype.appendChild = function (node) {
+          // 不插入全库脚本，并立刻派发 error：三个数据源快速失败，状态稳定停在 failed，
+          // 不用等 15s+15s+10s 的超时链
+          if (node && node.tagName === 'SCRIPT' && /anime-data\\.js/.test(String(node.src || ''))) {
+            setTimeout(function () { try { node.dispatchEvent(new Event('error')); } catch (e) {} }, 0);
+            return node;
+          }
+          return origAppend.call(this, node);
+        };
+      })();`,
+    });
+    const failBlockId = failBlock.result.identifier;
+    await cdp.evaluate(`history.replaceState(null, '', location.pathname + location.search + '#d=' + ${JSON.stringify(coldId)}); true`);
+    await cdp.send('Page.reload');
+    let failNote = '';
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        failNote = await cdp.evaluate(`[
+          document.getElementById('dataHint').textContent || '',
+          document.getElementById('toast').textContent || '',
+          document.getElementById('modal').hidden ? 'closed' : 'open',
+        ].join('|')`);
+        if (/全库加载失败/.test(failNote)) break;
+      } catch {}
+      await sleep(200);
+    }
+    check('全库数据加载失败时，深链给出说明而不是静默',
+      /暂时无法打开链接里的番剧/.test(failNote), failNote);
+    await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: failBlockId });
+
 
     // 我的番剧为空：给出明确下一步「去全部番剧」
     await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); history.replaceState(null, '', location.pathname + location.search); true");
