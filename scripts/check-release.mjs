@@ -128,6 +128,9 @@ if (checkCalls > 0) {
   pass(`verify.mjs 断言 ${checkCalls} 项`);
   expect(handover.includes(`verify **${checkCalls}/${checkCalls}**`), `交接文档验收数为 ${checkCalls}/${checkCalls}`, '摘要未同步');
   expect(devlog.includes(`当前 ${checkCalls}/${checkCalls}`), `开发日志验收数为 ${checkCalls}/${checkCalls}`, '概览未同步');
+  // README 里那个「端到端验收（N 项）」长期停在 251，而实际已经是 282——
+  // 同一份数字在三个文档里，只校对了两个。没有校对的数字一定会漂移。
+  expect(readme.includes(`端到端验收（${checkCalls} 项）`), `README 验收项数为 ${checkCalls}`, 'README 里的数字已过期');
 } else {
   fail('无法从 verify.mjs 统计断言数量');
 }

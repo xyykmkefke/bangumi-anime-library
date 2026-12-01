@@ -95,7 +95,7 @@ python -m http.server 8080
 ## 开发与验收
 
 ```bash
-npm run verify        # 端到端验收（251 项），需要本机安装 Edge 或 Chrome
+npm run verify        # 端到端验收（282 项），需要本机安装 Edge 或 Chrome
 npm run check-loading # 加载期搜索行为（全库未就绪时不误报「没有找到」）
 npm run views         # 视图一致性（网格/列表/看板/日历/分组 × 详情可达性）
 npm run invariants    # 状态不变量 + 刷新一致性（固定种子的随机交互序列，每 10 步核对一次）
@@ -110,6 +110,7 @@ npm run smoke         # 发布后线上冒烟（需网络与 gh）
 npm run build-lite    # 重新生成首屏轻量数据
 npm run build-pinyin  # 补充拼音首字母（需先 npm install）
 npm run fetch-data    # 重新抓取数据
+npm run gh-push       # 经 gh api 推送 main 并创建版本标签（发布用）
 ```
 
 `verify.mjs` 会在本机启动静态服务器与无头浏览器，覆盖搜索、筛选、收藏、视图、分享、PWA、无障碍等核心流程。
