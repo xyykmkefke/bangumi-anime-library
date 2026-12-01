@@ -1,7 +1,7 @@
 // 发布一致性自检：版本五处、SW 缓存命名、文档基线、tag 与仓库状态
 // 用法：node scripts/check-release.mjs [--strict]
 // 退出码：0 无错误；1 有错误（--strict 时警告也视为失败）
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { assertFlags } from './args.mjs';
@@ -73,6 +73,22 @@ expect(Boolean(cacheName && cacheName.indexOf('yuc-anime-') === 0), 'SW 缓存�
 expect(Boolean(cacheNum), 'SW 缓存名格式为 yuc-anime-shell-vN', cacheName || '');
 expect(/key\.indexOf\('yuc-anime-'\)\s*!==\s*0/.test(sw), 'SW activate 只清理本项目前缀');
 expect(/IMG_LIMIT\s*=\s*\d+/.test(sw), 'SW 封面缓存有上限');
+
+// SHELL 预缓存清单里的每一项都必须真的存在。安装阶段对单个文件 404 只 warn 不失败
+// （避免一个坏文件卡住整次更新，见 sw.js install 的注释），代价是：文件改名 / 删除后
+// SW 依然「装成功」，本地与 CI 都不会报错，直到离线时才发现某个资源打不开。
+// 这个门禁就是替那条静默容错兜底。
+const shellSrc = (sw.match(/var SHELL = (\[[^\]]*\])/) || [])[1];
+if (!shellSrc) {
+  fail('无法解析 SW SHELL 预缓存清单');
+} else {
+  const shellPaths = [...shellSrc.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  const missing = shellPaths
+    .map((p) => p.replace(/^\.\//, ''))
+    .filter((p) => p && !existsSync(path.join(ROOT, p)));
+  expect(shellPaths.length > 0 && missing.length === 0,
+    `SW 预缓存 ${shellPaths.length} 项均存在`, missing.join(', '));
+}
 
 const imgCache = (sw.match(/var IMG_CACHE = '([^']+)'/) || [])[1];
 expect(Boolean(imgCache && imgCache.indexOf('yuc-anime-') === 0), 'SW 图片缓存使用 yuc-anime- 前缀', imgCache || '未找到 IMG_CACHE');
