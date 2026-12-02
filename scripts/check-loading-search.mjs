@@ -11,6 +11,7 @@ import path from 'node:path';
 import { profileDir, disposeProfile } from './profile-dir.mjs';
 import { assertFlags, envChromePath } from './args.mjs';
 import { startStaticServer } from './static-server.mjs';
+import { acquireBrowserLock } from './browser-lock.mjs';
 
 
 // 这个工具不接受任何开关：拼错的参数会被直接拒绝（见 scripts/args.mjs）
@@ -141,6 +142,7 @@ async function main() {
   let ws = null;
 
   try {
+await acquireBrowserLock({ label: 'check-loading-search' });
     child = spawn(browser, [
       '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run',
       ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
