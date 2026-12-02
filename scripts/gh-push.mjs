@@ -29,7 +29,20 @@ function fail(message) {
   process.exit(2);
 }
 
+// 两种写法都要认：`--from main` 与 `--from=main`。
+// 只按空格写法查进程参数时，`--from=main` 查不到 → 回落到默认值 HEAD~1，
+// 于是「把一段本地提交一次性同步到 main」静默缩成「只推最后一个提交」：
+// assertFlags 明确把 `--from=` 列进 prefixes（等号写法是合法用法），
+// 一路不报错，推上去的却少了若干个提交，事后只能靠比对远端 tree 才发现。
+// 同理 `--message=...` 会丢掉提交信息（回落到 git log 的标题）。
 function argValue(name) {
+  const eqPrefix = name + '=';
+  const eqArg = process.argv.find((a) => a.startsWith(eqPrefix));
+  if (eqArg) {
+    const inline = eqArg.slice(eqPrefix.length);
+    if (!inline) fail(`${name} 需要一个值`);
+    return inline;
+  }
   const i = process.argv.indexOf(name);
   if (i < 0) return null;
   const value = process.argv[i + 1];
