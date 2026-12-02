@@ -8060,6 +8060,14 @@
 
   // 其他标签页改了清单：按 updatedAt 合并而不是整份覆盖，避免后写的一方吞掉对方的改动
   window.addEventListener('storage', function (e) {
+    // 另一个标签页改了字号 / 密度 / 动效：本页跟着应用。设置是「本机」偏好，
+    // 同一台设备的两个窗口不该显示两套字号；弹窗正开着时把选中态一起对齐。
+    // loadSettings 只覆盖合法字段并且不写盘，所以不会反过来触发另一个标签页。
+    if (e.key === SETTINGS_KEY) {
+      loadSettings();
+      syncSettingsUI();
+      return;
+    }
     // 另一个标签页改了同步配置（断开 / 换令牌 / 换 Gist）：本页必须跟着换代。
     // 世代号是每个标签页各自的内存变量，拦不住别的标签页——A 里点「断开」只清了
     // A 的世代号，B 里在途的那次同步回来后照样 saveSyncCfg，把 A 刚删掉的令牌

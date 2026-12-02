@@ -691,6 +691,12 @@ const CASES = [
     after: `    var hadFocusInside = cardMenu.contains(document.activeElement);`,
     before: `    var hadFocusInside = false;`,
   },
+  // ---- 第四十八轮（2026-12-02）：另一个标签页改设置后本页不跟随 ----
+  {
+    name: `另一标签页改设置后本页跟着应用`,
+    after: `    if (e.key === SETTINGS_KEY) {`,
+    before: `    if (false && e.key === SETTINGS_KEY) {`,
+  },
   // ---- 第四十七轮（2026-12-01）：全库加载失败时深链无声挂起 ----
   {
     name: `全库数据加载失败时，深链给出说明而不是静默`,

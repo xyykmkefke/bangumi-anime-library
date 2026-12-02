@@ -2177,6 +2177,24 @@ async function main() {
       settingsInfo,
     );
 
+    // 另一标签页改了设置：本页要跟着应用。设置是「本机」偏好（localStorage），
+    // 同一台设备的两个窗口不该显示两套字号——storage 事件是唯一的通知渠道。
+    const settingsCrossTab = await cdp.evaluate(`(() => {
+      const before = parseFloat(getComputedStyle(document.body).fontSize);
+      localStorage.setItem('yuc_settings_v1', JSON.stringify({ font: 'lg', density: 'compact', motion: 'reduce' }));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'yuc_settings_v1', storageArea: localStorage }));
+      const after = parseFloat(getComputedStyle(document.body).fontSize);
+      const out = [after > before,
+        document.documentElement.getAttribute('data-font'),
+        document.documentElement.getAttribute('data-density'),
+        document.documentElement.getAttribute('data-motion')].join('|');
+      // 还原成默认值，别把后面的用例带偏
+      localStorage.setItem('yuc_settings_v1', JSON.stringify({ font: 'md', density: 'std', motion: 'system' }));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'yuc_settings_v1', storageArea: localStorage }));
+      return out;
+    })()`);
+    check('另一标签页改设置后本页跟着应用', settingsCrossTab === 'true|lg|compact|reduce', settingsCrossTab);
+
     // 设置弹窗：打开后焦点进入弹窗，Tab 循环，Esc 关闭并归焦
     const settingsFocus = await cdp.evaluate(`(() => {
       document.getElementById('moreBtn').click();
