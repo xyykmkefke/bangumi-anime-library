@@ -3,7 +3,7 @@
 // 已抓取的季度会自动跳过，可重复运行增量补齐。
 // --dry-run：只做源预检、缓存统计与快照年龄报告，不写任何数据文件。
 
-import { mkdir, writeFile, readFile, access } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, access, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { assertFlags, envNumber } from './args.mjs';
 import { buildLite } from './build-lite.mjs';
@@ -64,6 +64,15 @@ async function exists(file) {
   }
 }
 
+// 数据文件必须原子替换：直接 writeFile 3.3MB 时，Ctrl-C / 磁盘满 / 断电会留下
+// 半截 `window.ANIME_DATA = [..`，页面解析失败整库不可用；季度缓存被截断则下一轮
+// 连离线重建都做不了。先写同目录临时文件再 rename，rename 在同分区是原子的。
+async function writeAtomic(file, content) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  await writeFile(tmp, content, 'utf8');
+  await rename(tmp, file);
+}
+
 async function requestPage(start, end, offset) {
   const payload = {
     keyword: '',
@@ -80,12 +89,23 @@ async function requestPage(start, end, offset) {
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(30000),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const err = new Error(`HTTP ${res.status}`);
+        // 4xx 里只有 408/429 值得重试：400（payload 不兼容）、403、404 重试四次
+        // 只是白等 12 秒。429 按 Retry-After 等，避免把镜像打过载。
+        if (res.status < 500 && res.status !== 408 && res.status !== 429) err.fatal = true;
+        if (res.status === 429) {
+          const secs = Number(res.headers.get('retry-after'));
+          if (Number.isFinite(secs) && secs > 0) err.retryAfter = Math.min(secs * 1000, 60000);
+        }
+        throw err;
+      }
       return await res.json();
     } catch (err) {
-      if (attempt === 4) throw err;
-      const wait = attempt * 2000;
-      console.warn(`    重试 ${attempt}/3：${err.message}，${wait}ms 后继续`);
+      if (err.fatal || attempt === 4) throw err;
+      const base = err.retryAfter || attempt * 2000;
+      const wait = base + Math.floor(Math.random() * 500); // 抖动，避免多季度同时重试
+      console.warn(`    重试 ${attempt}/4：${err.message}，${wait}ms 后继续`);
       await sleep(wait);
     }
   }
@@ -170,20 +190,22 @@ async function crawlQuarter(quarter) {
 
   while (offset < total) {
     const data = await requestPage(quarter.start, quarter.end, offset);
-    total = data.total || 0;
-    const page = data.data || [];
+    // total 缺失/为 0 时不能当成「已抓完」：镜像省略该字段时原先只会留下首页 20 条，
+    // 整个季度静默截断。未知总量按「翻到短页为止」处理。
+    const reported = Number(data.total);
+    total = Number.isFinite(reported) && reported > 0 ? reported : Infinity;
+    const page = Array.isArray(data.data) ? data.data : [];
     for (const raw of page) {
       if (!raw.nsfw) items.push(slim(raw));
     }
     offset += page.length;
-    if (page.length === 0) break;
+    if (!page.length || page.length < PAGE_SIZE) break;
     if (offset < total) await sleep(DELAY_MS);
   }
 
-  await writeFile(
+  await writeAtomic(
     path.join(buildDir, `${quarter.key}.json`),
     JSON.stringify(items),
-    'utf8',
   );
   return items.length;
 }
@@ -345,7 +367,9 @@ async function main() {
   };
 
   const content = `// 由 scripts/fetch-bangumi.mjs 生成，请勿手动修改\nwindow.ANIME_META = ${JSON.stringify(meta)};\nwindow.ANIME_DATA = ${JSON.stringify(all)};\n`;
-  await writeFile(outFile, content, 'utf8');
+  // 主库与 lite 各自原子替换：中断时最多是「主库新、lite 旧」（check-data 会报），
+  // 不会出现半截 JSON 让整站不可用。
+  await writeAtomic(outFile, content);
   // 同步刷新首屏轻量数据，避免 fetch 后 lite 过期
   await buildLite();
 
