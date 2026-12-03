@@ -13,6 +13,9 @@ import { acquireBrowserLock } from './browser-lock.mjs';
 assertFlags({});
 const TARGET = 'https://xyykmkefke.github.io/bangumi-anime-library/';
 const PORT = 9611;
+// 线上页面必须就是仓库当前版本：版本只在发版时变，若 Pages 发布滞后，
+// 冷启动测到的其实是旧部署——原先 ver 只判非空，这种情况照样绿。
+const PKG_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 // CHROME_PATH 必须排第一：用户显式指定了浏览器就不能被 Edge 抢先选中
 // （args.mjs 的 envChromePath 注释里就是「我明明指定了 Chrome，跑的是 Edge」这个坑）。
@@ -58,9 +61,12 @@ const page = await getPage();
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 let seq = 0;
 const pending = new Map();
+// Network 事件只在连接后开始收集：用来确认全库确实从 CDN 拿到，而不是同源兜底
+const events = [];
 ws.onmessage = (e) => {
   const m = JSON.parse(e.data);
   if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+  else if (m.method) events.push(m);
 };
 const send = (method, params = {}) => new Promise((res, rej) => {
   const id = ++seq;
@@ -76,6 +82,7 @@ const evaluate = async (expr) => {
 await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
 await send('Page.enable');
 await send('Runtime.enable');
+await send('Network.enable');
 
 const t0 = Date.now();
 let ready = 0;
@@ -97,6 +104,29 @@ for (let i = 0; i < 400; i += 1) {
 }
 const elapsed = Date.now() - t0;
 const total = (await evaluate('window.__searchProbe ? window.__searchProbe.data().length : 0')) || 0;
+const metaCount = Number(await evaluate('(window.ANIME_META || {}).count')) || 0;
+
+// 全库到底来自哪里：jsDelivr（正常）还是同源 data/anime-data.js（两个 CDN 都挂了）。
+// __FULL_DATA_READY 两条路径都会置真，只看它会把「本站兜底」当成线上 CDN 成功。
+// 合并两个来源：Network.responseReceived（200）与 performance resource
+// （SW 接管后页面侧也能看到脚本 URL）。
+await sleep(400);
+const netUrls = events
+  .filter((m) => m.method === 'Network.responseReceived' && m.params.response
+    && m.params.response.status === 200 && String(m.params.response.url).indexOf('anime-data.js') >= 0)
+  .map((m) => m.params.response.url);
+const perfUrls = JSON.parse((await evaluate(
+  'JSON.stringify(performance.getEntriesByType("resource").map(function(r){return r.name;}).filter(function(n){return n.indexOf("anime-data.js")>=0;}))',
+)) || '[]');
+const dataUrls = [...new Set(netUrls.concat(perfUrls))];
+const hostOf = (u) => { try { return new URL(u).hostname; } catch { return ''; } };
+const isCdnHost = (h) => /(^|\.)jsdelivr\.net$/.test(h);
+const cdnHosts = dataUrls.map(hostOf).filter(isCdnHost);
+const otherHosts = dataUrls.map(hostOf).filter((h) => !isCdnHost(h));
+const srcOk = cdnHosts.length > 0 && otherHosts.length === 0;
+const srcText = dataUrls.length
+  ? [...new Set(dataUrls.map((u) => hostOf(u) || u))].join(', ')
+  : '未捕获到 anime-data.js 请求';
 
 // SW 缓存必须轮询等待：注册发生在 load 之后，install 里的 caches.open + addAll
 // 还要几百毫秒到一两秒。原先这里只读一次，数据加载快的时候（CDN 命中）会在
@@ -136,8 +166,9 @@ console.log('===== 线上冷启动 =====');
 console.log(`首屏卡片可交互 : ${ready}ms`);
 console.log(`全库补齐完成   : ${full ? elapsed + 'ms' : '未就绪（超时）'}`);
 console.log(`首屏卡片数     : ${cards}`);
-console.log(`全库条目数     : ${total}`);
-console.log(`页面版本       : ${ver || '(未取到)'}`);
+console.log(`全库条目数     : ${total}${metaCount ? ' / META.count ' + metaCount : ''}`);
+console.log(`全库来源       : ${srcText}${srcOk ? '' : ' ✗ 期望 jsdelivr'}`);
+console.log(`页面版本       : ${ver || '(未取到)'}${ver === PKG_VERSION ? '' : ' ✗ 期望 ' + PKG_VERSION}`);
 console.log(`SW 缓存        : ${swv || '✗ 15 秒内未出现（注册状态 ' + (swState || '未知') + '，' + (loadInfo || '加载状态未知') + '）'}`);
 
 try { await send('Browser.close'); } catch {}
@@ -166,14 +197,17 @@ for (let i = 0; i < 6; i += 1) {
 // 而无条件 exit(0) 让所有 ✗ 只停在屏幕上——未就绪超时、首屏 0 张、全库 0 条、
 // 版本没取到、SW 15 秒没装上，人工和 CI 都拿不到失败信号
 // （TARGET 换成空页实测：五项全 ✗ 仍退出 0）。
-const healthy = cards > 0 && full === true && total > 0 && !!ver && !!swv;
+const totalOk = metaCount > 0 ? total === metaCount : total > 0;
+const verOk = !!ver && ver === PKG_VERSION;
+const healthy = cards > 0 && full === true && totalOk && verOk && !!swv && srcOk;
 if (!healthy) {
   const why = [
     cards > 0 ? '' : '首屏卡片为 0',
     full === true ? '' : '全库未就绪',
-    total > 0 ? '' : '全库条目数为 0',
-    ver ? '' : '未取到页面版本',
+    totalOk ? '' : `全库条目数 ${total} ≠ META.count ${metaCount || '(未取到)'}`,
+    verOk ? '' : `页面版本 ${ver || '(未取到)'} ≠ 仓库 ${PKG_VERSION}`,
     swv ? '' : 'SW 缓存未出现',
+    srcOk ? '' : `全库来源不是 CDN（${srcText}）`,
   ].filter(Boolean).join('；');
   console.error('冷启动检查未通过：' + why);
 }
