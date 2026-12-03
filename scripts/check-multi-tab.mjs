@@ -167,13 +167,16 @@ await acquireBrowserLock({ label: 'check-multi-tab' });
     })()`);
     record(added === 'added', 'A 加入后本页写入成功', String(added));
 
-    let seenInB = 'no';
+    // 必须读 B **渲染出来的**计数，而不是 localStorage：同源共享存储里
+    // A 写完 B 直接 getItem 必然是新值，与 B 是否收到 storage 事件无关——
+    // 那样的断言恒真，监听器整个失效也照样「收到」。
+    let mineInB = -1;
     for (let i = 0; i < 24; i += 1) {
-      seenInB = await b.evaluate(`JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')['${targetId}'] ? 'yes' : 'no'`);
-      if (seenInB === 'yes') break;
+      mineInB = Number(await b.evaluate("document.getElementById('mineCount').textContent"));
+      if (mineInB === 4) break;
       await sleep(250);
     }
-    record(seenInB === 'yes', 'B 收到 A 的新增（真实 storage 事件）', seenInB);
+    record(mineInB === 4, 'B 的界面跟随 A 的新增（真实 storage 事件 + 重渲染）', String(mineInB));
 
     // B 改成「看完」→ A 必须收到
     await b.evaluate(`(function(){
@@ -182,13 +185,20 @@ await acquireBrowserLock({ label: 'check-multi-tab' });
       localStorage.setItem('yuc_my_anime_v1', JSON.stringify(map));
       return 'written';
     })()`);
-    let seenInA = 'none';
+    // 同上：读 A 的「我的番剧」状态行里渲染出的 done 计数（种子 3 条都是 want，
+    // 只有 storage 事件把 B 的修改合并进 A 的内存清单之后才会变成 1）。
+    let doneInA = 'none';
     for (let i = 0; i < 24; i += 1) {
-      seenInA = await a.evaluate(`(JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')['${targetId}'] || {}).s || 'none'`);
-      if (seenInA === 'done') break;
+      doneInA = await a.evaluate(`(async function(){
+        document.querySelectorAll('.tab')[1].click();
+        await new Promise(function (r) { setTimeout(r, 120); });
+        var n = document.querySelector('#statusRow [data-status="done"] .n');
+        return n ? n.textContent : 'none';
+      })()`);
+      if (doneInA === '1') break;
       await sleep(250);
     }
-    record(seenInA === 'done', 'A 收到 B 的状态修改', seenInA);
+    record(doneInA === '1', 'A 的界面跟随 B 的状态修改（真实 storage 事件 + 重渲染）', doneInA);
 
     // 收敛：两页最终一致，且稳定（再等 1.5s 不再变化）
     const mapA1 = await a.evaluate("localStorage.getItem('yuc_my_anime_v1')");
