@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { profileDir } from './profile-dir.mjs';
 import { assertFlags, envChromePath } from './args.mjs';
+import { acquireBrowserLock } from './browser-lock.mjs';
 
 
 // 这个工具不接受任何开关：拼错的参数会被直接拒绝（见 scripts/args.mjs）
@@ -13,16 +14,22 @@ assertFlags({});
 const TARGET = 'https://xyykmkefke.github.io/bangumi-anime-library/';
 const PORT = 9611;
 
+// CHROME_PATH 必须排第一：用户显式指定了浏览器就不能被 Edge 抢先选中
+// （args.mjs 的 envChromePath 注释里就是「我明明指定了 Chrome，跑的是 Edge」这个坑）。
 const candidates = [
+  envChromePath() || '',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-  envChromePath() || '',
 ].filter(Boolean);
 const exe = candidates.find((p) => { try { return fs.existsSync(p); } catch { return false; } });
 if (!exe) { console.error('未找到 Edge/Chromium'); process.exit(1); }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const profile = profileDir('cold-' + process.pid + '-' + Date.now());
+
+// 与其余 9 个浏览器验收脚本共用跨仓互斥锁：避免多条自动化同时起 headless 浏览器，
+// 表现为 CDP 随机超时（同一份代码几次跑挂在互不相关的步骤上）。
+await acquireBrowserLock({ label: 'cold-start' });
 
 const child = spawn(exe, [
   '--headless=new', '--disable-gpu', '--no-first-run', '--disable-extensions',
@@ -36,13 +43,15 @@ async function getPage() {
     try {
       const res = await fetch(`http://127.0.0.1:${PORT}/json`);
       const pages = await res.json();
-      const p = pages.find((t) => t.type === 'page' && String(t.url).indexOf('github.io') >= 0)
-        || pages.find((t) => t.type === 'page');
-      if (p && p.webSocketDebuggerUrl) return p;
+      // 必须命中目标站：原先找不到就降级成「任意 page」，上一轮残留的 Edge
+      // 或空白页都会被当成被测页面，量出 0ms/0 张还照常出结论。
+      const p = pages.find((t) => t.type === 'page' && String(t.url).startsWith('https://xyykmkefke.github.io/')
+        && t.webSocketDebuggerUrl);
+      if (p) return p;
     } catch {}
     await sleep(250);
   }
-  throw new Error('无法连接调试端口');
+  throw new Error('未找到目标页面（调试端口上只有非目标页）');
 }
 
 const page = await getPage();
@@ -133,19 +142,25 @@ console.log(`SW 缓存        : ${swv || '✗ 15 秒内未出现（注册状态 
 
 try { await send('Browser.close'); } catch {}
 
-// 进程清理：按 profile 目录名兜底（pid 可能已退出，/T 展开不到子树）
+// 进程清理：按 profile 目录名兜底（pid 可能已退出，/T 展开不到子树）。
+// 进程名必须取自实际可执行文件名：原先写死 msedge.exe，CHROME_PATH 指向
+// chrome.exe 时一个也杀不到，rmSync 又因占用失败被静默吞掉，profile 留盘。
 if (process.platform === 'win32') {
   const tag = path.basename(profile);
+  const procName = path.basename(exe);
   const { spawnSync } = await import('node:child_process');
   try {
     spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-      `Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like '*${tag}*' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop } catch {} }`,
+      `Get-CimInstance Win32_Process -Filter "Name='${procName}'" | Where-Object { $_.CommandLine -like '*${tag}*' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop } catch {} }`,
     ], { stdio: 'ignore' });
   } catch {}
 }
 try { child.kill(); } catch {}
-await sleep(300);
-try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
+// Windows 句柄释放有延迟：删不掉要重试，不能把「没删掉」静默当成功（profile 几十 MB）
+for (let i = 0; i < 6; i += 1) {
+  try { fs.rmSync(profile, { recursive: true, force: true }); break; }
+  catch { await sleep(150); }
+}
 
 // 把上面打印出来的结论变成退出码：这个脚本的意义是确认「线上冷启动健康」，
 // 而无条件 exit(0) 让所有 ✗ 只停在屏幕上——未就绪超时、首屏 0 张、全库 0 条、
