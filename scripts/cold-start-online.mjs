@@ -147,4 +147,19 @@ try { child.kill(); } catch {}
 await sleep(300);
 try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
 
-process.exit(0);
+// 把上面打印出来的结论变成退出码：这个脚本的意义是确认「线上冷启动健康」，
+// 而无条件 exit(0) 让所有 ✗ 只停在屏幕上——未就绪超时、首屏 0 张、全库 0 条、
+// 版本没取到、SW 15 秒没装上，人工和 CI 都拿不到失败信号
+// （TARGET 换成空页实测：五项全 ✗ 仍退出 0）。
+const healthy = cards > 0 && full === true && total > 0 && !!ver && !!swv;
+if (!healthy) {
+  const why = [
+    cards > 0 ? '' : '首屏卡片为 0',
+    full === true ? '' : '全库未就绪',
+    total > 0 ? '' : '全库条目数为 0',
+    ver ? '' : '未取到页面版本',
+    swv ? '' : 'SW 缓存未出现',
+  ].filter(Boolean).join('；');
+  console.error('冷启动检查未通过：' + why);
+}
+process.exit(healthy ? 0 : 1);
