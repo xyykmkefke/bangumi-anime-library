@@ -40,8 +40,25 @@ const argOf = (name, fallback) => {
   const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
   return hit ? hit.slice(name.length + 3) : fallback;
 };
-const SEEDS = argOf('seeds', '7,42,1234').split(',').map((n) => Number(n.trim())).filter(Number.isFinite);
-const STEPS = Number(argOf('steps', '60'));
+// 参数必须是整数：--seeds=abc 会被 Number() 折成 NaN 再被 filter 丢掉，
+// 结果一个种子都不跑、只剩「无 JS 异常」一行，最后报「1/1 通过」退出 0——
+// 门禁空转比跑失败更危险，因为它给的是「全绿」的错觉。与 args.mjs 的 envNumber
+// 同一口径：值不合法就以 2 退出，不进入检查流程。
+const rawSeeds = argOf('seeds', '7,42,1234');
+const rawSteps = argOf('steps', '60');
+const badArg = (msg) => {
+  console.error('[check-invariants] ' + msg);
+  process.exit(2);
+};
+const seedTokens = rawSeeds.split(',').map((n) => n.trim());
+if (!seedTokens.length || seedTokens.some((t) => !/^[0-9]+$/.test(t))) {
+  badArg(`--seeds 需要逗号分隔的非负整数：${JSON.stringify(rawSeeds)}`);
+}
+if (!/^[1-9][0-9]*$/.test(rawSteps.trim())) {
+  badArg(`--steps 需要 ≥1 的整数：${JSON.stringify(rawSteps)}`);
+}
+const SEEDS = seedTokens.map(Number);
+const STEPS = Number(rawSteps.trim());
 
 async function getDebugPage() {
   for (let i = 0; i < 60; i += 1) {
