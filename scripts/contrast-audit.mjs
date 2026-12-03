@@ -280,7 +280,7 @@ const STATES = [
   { name: '我的番剧网格', setup: "(function(){document.querySelectorAll('.tab')[1].click();var v=document.getElementById('viewSelect');v.value='grid';v.dispatchEvent(new Event('change',{bubbles:true}));})()" },
   { name: '看板视图', setup: "(function(){document.querySelectorAll('.tab')[1].click();var v=document.getElementById('viewSelect');v.value='board';v.dispatchEvent(new Event('change',{bubbles:true}));})()" },
   { name: '详情弹窗', setup: "document.querySelector('.card-link').click()", cleanup: "(function(){document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));location.hash='';})()" },
-  { name: '设置弹窗', setup: "(function(){document.getElementById('moreBtn').click();var it=document.querySelector('[data-act=\"settings\"]');if(it)it.click();})()", cleanup: "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))" },
+  { name: '设置弹窗', setup: "(function(){document.getElementById('moreBtn').click();var it=document.querySelector('[data-more=\"settings\"]');if(!it)throw new Error('settings entry missing');it.click();if(document.getElementById('settingsModal').hidden)throw new Error('settings modal not open');})()", cleanup: "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))" },
   { name: '帮助弹窗', setup: "document.getElementById('helpBtn').click()", cleanup: "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))" },
   { name: '云同步弹窗', setup: "document.getElementById('syncBtn').click()", cleanup: "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))" },
   { name: '命令面板', setup: "document.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true}))", cleanup: "document.getElementById('paletteInput').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))" },
@@ -340,13 +340,16 @@ await acquireBrowserLock({ label: 'contrast-audit' });
     // 页面没就绪时继续审计只会得到空 DOM 的"全绿"，必须当作硬失败
     if (!firstReady) throw new Error('页面未就绪（20s 内 __FULL_DATA_READY 未置位），审计结果不可信');
 
-    // 预置 3 种追番状态（doing/done/drop），让看板与状态徽章参与审计
+    // 预置 3 种追番状态（doing/done/drop），让看板与状态徽章参与审计。
+    // 两个细节都写对才生效：① 每次要取**不同**条目（原先 find 恒返回首条，
+    // pick 只剩 1 个键，最终状态是 drop）；② 存储字段名必须是 s/t/ep/u
+    // （index.html normalizeEntry 只认这四个，写 status/addedAt 会被折成 done）。
     await cdp.evaluate(`(function(){
-      var d = (window.ANIME_DATA || []);
+      var cand = (window.ANIME_DATA || []).filter(function(x){ return (Number(x.e) || 0) > 1; });
       var pick = {};
       ['doing','done','drop'].forEach(function(s, i){
-        var it = d.find(function(x){ return (Number(x.e) || 0) > 1; });
-        if (it) pick[String(it.i)] = { status: s, ep: 1, addedAt: Date.now(), updatedAt: Date.now() };
+        var it = cand[i];
+        if (it) pick[String(it.i)] = { s: s, ep: 1, t: Date.now(), u: Date.now() };
       });
       localStorage.setItem('yuc_my_anime_v1', JSON.stringify(pick));
     })()`);
