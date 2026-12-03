@@ -209,8 +209,11 @@ const AUDIT_FN = `(() => {
     }
     const bgBlack = compositeBg([0, 0, 0, 1]);
     const bgWhite = compositeBg([255, 255, 255, 1]);
-    const bgs = imageBg ? [bgBlack, bgWhite] : [bgBlack[3] >= 0.99 ? bgBlack : (bgWhite[3] >= 0.99 ? bgWhite : bgBlack)];
-    // 实际底色未知时（透明且无祖先底色）按白底近似（body 总有底色，一般到 body 已不透明）
+    // 有没有真正不透明的祖先底色：compositeBg 的种子 alpha=1，所以最终 alpha 恒为 1，
+    // 用 bgBlack[3]>=0.99 判断永远成立——原先那个「白底近似」分支因此不可达。
+    // 改为看收集到的层里是否存在不透明层；一层都没有（透明到根）时黑白两种底都算，取最差。
+    const hasOpaqueLayer = layers.some((L) => L.c[3] * L.op >= 0.99);
+    const bgs = imageBg || !hasOpaqueLayer ? [bgBlack, bgWhite] : [bgBlack];
     const size = parseFloat(style.fontSize);
     const weight = parseInt(style.fontWeight, 10) || 400;
     const isLarge = size >= 24 || (size >= 18.66 && weight >= 700);
@@ -290,7 +293,11 @@ const STATES = [
 
 async function main() {
   const browser = findBrowser();
-  const profile = profileDir('contrast');
+  // 锁必须先拿：删 profile 与绑端口都是破坏性准备，原顺序下并发/残留实例
+  // 会删掉正在运行那一轮的 profile，或直接 EADDRINUSE 退出。profile 也改成
+  // 每轮唯一（其余验收脚本同为 pid+时间戳），杜绝互删。
+  await acquireBrowserLock({ label: 'contrast-audit' });
+  const profile = profileDir('contrast-' + process.pid + '-' + Date.now());
   await rmSafe(profile);
   const server = await startStaticServer(ROOT, PORT);
   let child = null;
@@ -299,7 +306,6 @@ async function main() {
   const report = { dark: {}, light: {} };
 
   try {
-await acquireBrowserLock({ label: 'contrast-audit' });
     child = spawn(
       browser,
       [
@@ -340,13 +346,16 @@ await acquireBrowserLock({ label: 'contrast-audit' });
     // 页面没就绪时继续审计只会得到空 DOM 的"全绿"，必须当作硬失败
     if (!firstReady) throw new Error('页面未就绪（20s 内 __FULL_DATA_READY 未置位），审计结果不可信');
 
-    // 预置 3 种追番状态（doing/done/drop），让看板与状态徽章参与审计
+    // 预置 3 种追番状态（doing/done/drop），让看板与状态徽章参与审计。
+    // 两个细节都写对才生效：① 每次要取**不同**条目（原先 find 恒返回首条，
+    // pick 只剩 1 个键，最终状态是 drop）；② 存储字段名必须是 s/t/ep/u
+    // （index.html normalizeEntry 只认这四个，写 status/addedAt 会被折成 done）。
     await cdp.evaluate(`(function(){
-      var d = (window.ANIME_DATA || []);
+      var cand = (window.ANIME_DATA || []).filter(function(x){ return (Number(x.e) || 0) > 1; });
       var pick = {};
       ['doing','done','drop'].forEach(function(s, i){
-        var it = d.find(function(x){ return (Number(x.e) || 0) > 1; });
-        if (it) pick[String(it.i)] = { status: s, ep: 1, addedAt: Date.now(), updatedAt: Date.now() };
+        var it = cand[i];
+        if (it) pick[String(it.i)] = { s: s, ep: 1, t: Date.now(), u: Date.now() };
       });
       localStorage.setItem('yuc_my_anime_v1', JSON.stringify(pick));
     })()`);
