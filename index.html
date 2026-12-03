@@ -6931,6 +6931,12 @@
         raw.forEach(function (entry, index) {
           var isObj = entry && typeof entry === 'object';
           var id = String(isObj ? entry.id : entry);
+          // id 必须是纯数字：与 loadMine / mergeRemote / 下面的墓碑循环同一条口径。
+          // 备份是外部文件，按不可信输入处理；不校验时 fullReady=false（离线或 CDN 不可达，
+          // 正是「换设备/清缓存后导入备份」的典型场景）会跳过下面的 byId 检查，
+          // 而 myMap["__proto__"] 取到的就是 Object.prototype —— 随后 merge 分支的
+          // cur.ep = ... 会直接写到全局原型上（"constructor" 等键同理会改到函数对象）。
+          if (!/^\d+$/.test(id)) { skipped += 1; return; }
           // 与导出同一条：全库未就绪时 byId 只有首屏，此时「不在 byId」不代表 id 无效。
           // 直接跳过等于让「清缓存 / 离线 / 换设备后第一件事就是导入备份」丢掉全部旧番，
           // 提示却只说「跳过 N 条无效记录」——用户以为备份里有废数据，实际是自己丢的。
