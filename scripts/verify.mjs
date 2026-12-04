@@ -47,7 +47,10 @@ async function getDebugPage() {
     try {
       const res = await fetch(`http://127.0.0.1:${CDP_PORT}/json`);
       const pages = await res.json();
-      const page = pages.find((t) => t.type === 'page' && String(t.url).includes(`:${PORT}`));
+      // 先以 about:blank 启动、接上 CDP 后再导航：Runtime.enable 之前的
+      // exceptionThrown 不会被重放，页面带 URL 启动会漏掉启动期异常。
+      const page = pages.find((t) => t.type === 'page'
+        && (String(t.url) === 'about:blank' || String(t.url).includes(`:${PORT}`)));
       if (page && page.webSocketDebuggerUrl) return page;
     } catch {}
     await sleep(250);
@@ -166,7 +169,7 @@ await acquireBrowserLock({ label: 'verify' });
         `--remote-debugging-port=${CDP_PORT}`,
         `--user-data-dir=${profile}`,
         '--window-size=1440,1100',
-        `http://127.0.0.1:${PORT}/`,
+        'about:blank',
       ],
       { stdio: 'ignore' },
     );
@@ -181,6 +184,9 @@ await acquireBrowserLock({ label: 'verify' });
     const cdp = createCdp(ws);
     await cdp.send('Runtime.enable');
     await cdp.send('Page.enable');
+
+    // CDP 已就绪，再导航到被测页面：此后发生的启动期异常都会进 cdp.events。
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/` });
 
     // 下载一律收进项目内：导出类用例若漏了 stub，文件也只落 .loop/tmp/verify-dl，
     // 不会再写进用户 Downloads。末尾「真下载」用例会重设同一个目录。
@@ -6076,6 +6082,7 @@ await acquireBrowserLock({ label: 'verify' });
         if (k === GIST) { const e = new Error('quota'); e.name = 'QuotaExceededError'; throw e; }
         return orig.call(this, k, v);
       };
+      try {
       const syncBtn = document.getElementById('syncBtn');
       if (syncBtn) syncBtn.click();
       await new Promise((r) => setTimeout(r, 400));
@@ -6090,8 +6097,10 @@ await acquireBrowserLock({ label: 'verify' });
         toast: (document.getElementById('toast').textContent || '').slice(0, 80),
         stored: localStorage.getItem(GIST),
       };
-      Storage.prototype.setItem = orig;
       return out;
+      } finally {
+        Storage.prototype.setItem = orig;
+      }
     })()`).catch((e) => ({ err: e.message }));
     check('令牌保存失败时不报「已连接」而明确说失败',
       tokenFail && tokenFail.stored === null &&
@@ -6698,14 +6707,16 @@ await acquireBrowserLock({ label: 'verify' });
       document.querySelectorAll('.tab')[0].click();
       await sleep(500);
       const btn = document.querySelector('#grid .card [data-act="toggle"]');
-      if (btn) btn.click();
+      if (!btn) return { err: 'no-card' };
+      btn.click();
       await sleep(800);
       const stillShown = !warn.hidden;
       localStorage.removeItem('yuc_my_anime_v1');
-      return { stillShown, text: warn.textContent.slice(0, 16) };
+      return { stillShown, clicked: true, text: warn.textContent.slice(0, 16) };
     })()`).catch((e) => ({ err: e.message }));
     check('别人的警告不会被写入成功顺手清掉（只撤自己那条）',
-      warnOwnerKeep && warnOwnerKeep.stillShown === true, JSON.stringify(warnOwnerKeep));
+      warnOwnerKeep && warnOwnerKeep.clicked === true && warnOwnerKeep.stillShown === true,
+      JSON.stringify(warnOwnerKeep));
 
     // ⑳ 墓碑写不进时不能解封同步：注释写「写不进就保持暂停」，代码却无条件清零。
     //    磁盘上 DEL_KEY 还是损坏内容、内存里却认定墓碑可用，下次同步推空墓碑上去，
