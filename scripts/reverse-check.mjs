@@ -10,7 +10,7 @@
 // 跑一次只含目标断言的定向验收，记录该断言是否 FAIL，然后还原文件。
 // 全程用备份/还原保证文件内容不变（含换行符）。
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
@@ -763,13 +763,34 @@ const CASES = [
   },
 ];
 
+// 单次 verify 的上限：verify 自带 8 分钟看门狗，这里留一倍余量；
+// 超时就杀掉整棵进程树并返回失败，否则 promise 永不 settle、finally 不执行，
+// index.html 会停在补丁态，verify 子进程还会占着 8788 端口与浏览器锁。
+const RUN_TIMEOUT_MS = 16 * 60 * 1000;
+function killTree(child) {
+  if (!child || !child.pid) return;
+  try {
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    } else {
+      child.kill('SIGKILL');
+    }
+  } catch { /* 已退出 */ }
+}
 function run(cmd, args, opts = {}) {
   return new Promise((resolve) => {
     const child = spawn(cmd, args, { cwd: ROOT, shell: process.platform === 'win32', ...opts });
     let out = '';
+    let done = false;
+    const finish = (r) => { if (done) return; done = true; clearTimeout(timer); resolve(r); };
+    const timer = setTimeout(() => {
+      killTree(child);
+      finish({ code: -1, out: out + '\nRUN-TIMEOUT 超过 ' + Math.round(RUN_TIMEOUT_MS / 60000) + ' 分钟' });
+    }, RUN_TIMEOUT_MS);
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { out += d; });
-    child.on('close', (code) => resolve({ code, out }));
+    child.on('error', (e) => finish({ code: -1, out: out + '\nRUN-ERROR ' + e.message }));
+    child.on('close', (code) => finish({ code, out }));
   });
 }
 
@@ -850,9 +871,43 @@ async function main() {
     return;
   }
 
+  // 反向验证的前提是「未打补丁时目标断言确实是 PASS」。否则整条链路坏掉
+  // （数据缺失/页面脚本报错）时 verify 全量 FAIL，每个 case 都会看到目标行 FAIL，
+  // 被判成「判别力已验证」并 exit 0——这是最危险的一种假绿。
+  // 基线只跑一次，结果复用到所有 case（每条都跑基线会把耗时翻倍且没必要）。
+  console.log('\n先跑一次未打补丁的验收作为基线…');
+  const baseRun = await run('node', ['scripts/verify.mjs']);
+  const baseLines = baseRun.out.split(/\r?\n/);
+  const baseTotal = (baseLines.find((l) => /^结果：/.test(l.trim())) || '').trim();
+  const baseFailLine = (baseLines.find((l) => /^失败项：/.test(l.trim())) || '').trim();
+  if (baseRun.code !== 0 || !baseTotal) {
+    await fs.rm(BAK, { force: true });
+    console.error('!! 基线验收没有正常跑完（'
+      + (baseRun.code === 0 ? '输出里没有结果行' : '退出码 ' + baseRun.code)
+      + '），反向验证结论不可信，已中止。');
+    if (baseTotal) console.error('   ' + baseTotal);
+    if (baseFailLine) console.error('   ' + baseFailLine);
+    process.exitCode = 1;
+    return;
+  }
+  console.log('基线：' + baseTotal + (baseFailLine ? '\n' + baseFailLine : ''));
+
   for (const c of cases) {
     if (original.indexOf(c.after) < 0) {
       results.push({ name: c.name, status: 'SKIP-未找到修复后片段' });
+      continue;
+    }
+    // 基线里这条断言必须存在且为 PASS：否则「改坏后 FAIL」证明不了任何东西
+    const baseLine = baseLines.find((l) => l.indexOf(c.name) >= 0 && /^(PASS|FAIL)/.test(l.trim()));
+    if (!baseLine || !/^PASS/.test(baseLine.trim())) {
+      results.push({
+        name: c.name,
+        status: 'BAD-基线未PASS',
+        line: (baseLine || '（基线输出未找到该断言行）').trim(),
+        total: baseTotal,
+        failedNames: '',
+        tail: '',
+      });
       continue;
     }
     const patched = original.replace(c.after, c.before);
