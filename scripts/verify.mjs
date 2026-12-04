@@ -3,7 +3,7 @@
 // 退出码 0 表示全部通过，1 表示存在失败项
 
 import { readFile, rm, mkdir, readdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { profileDir, killBrowserTree } from './profile-dir.mjs';
@@ -120,6 +120,10 @@ function createCdp(ws) {
   return { send, evaluate, events, listeners };
 }
 
+// 看门狗在模块作用域，拿不到 main 里的局部变量；由 main 注册清理动作，
+// 超时触发时也能杀浏览器树/关 server/删 profile（否则下一轮会连到旧实例）。
+let emergencyCleanup = null;
+
 const results = [];
 function check(name, ok, detail) {
   results.push({ name, ok: !!ok, detail: detail === undefined ? '' : detail });
@@ -136,6 +140,13 @@ async function main() {
   const server = await startStaticServer(ROOT, PORT);
   let child = null;
   let ws = null;
+
+  emergencyCleanup = () => {
+    try { ws?.close(); } catch {}
+    try { killBrowserTree(child, profile); } catch {}
+    try { server.close(); } catch {}
+    if (!KEEP) { try { rmSync(profile, { recursive: true, force: true }); } catch {} }
+  };
 
   try {
 await acquireBrowserLock({ label: 'verify' });
@@ -445,11 +456,15 @@ await acquireBrowserLock({ label: 'verify' });
       return true;
     })()`);
     await sleep(500);
+    // 必须分别判「面板可见」与「历史词数量」：hidden 为真但 innerHTML 里还留着旧 chip 时，
+    // 旧断言 不等于 0|0 仍会 PASS（index.html 在 !open 时只设 hidden、不清 innerHTML）。
     const histShown = await cdp.evaluate(`(() => {
       const box = document.getElementById('searchHist');
-      return (box.hidden ? 0 : 1) + '|' + box.querySelectorAll('.hchip').length;
+      return JSON.stringify({ hidden: box.hidden, chips: box.querySelectorAll('.hchip').length });
     })()`);
-    check('聚焦空搜索框显示历史词', histShown !== '0|0', histShown);
+    let histState = {};
+    try { histState = JSON.parse(histShown); } catch {}
+    check('聚焦空搜索框显示历史词', histState.hidden === false && histState.chips >= 1, histShown);
 
     // 点击历史词：回填关键词并正常搜索
     await cdp.evaluate("document.querySelector('#searchHist .hchip').click()");
@@ -5270,14 +5285,19 @@ await acquireBrowserLock({ label: 'verify' });
     // 超时只能"提前试下一个源"，不能"丢弃已经发出的请求"。
     // 实测移除 script 节点后它不会再执行，那份已下载的字节就白费了（慢网下会白下 2.5MB，
     // 表现为就绪 28~35s、缓存里留两份完整数据）。所以超时分支必须保留 onload 并继续等。
-    const timeoutBlock = fnBody.slice(fnBody.indexOf('var timer = setTimeout'));
-    const timeoutBody = timeoutBlock.slice(0, timeoutBlock.indexOf('}, FULL_CDN_TIMEOUT)'));
+    // 切片取不到时必须显式失败：原先 indexOf 为 -1 时 timeoutBody 是空串，
+    // 两个否定条件都为 false，只剩 fnBody 非空兜底——把超时分支整段删掉也能 PASS。
+    const timeoutStart = fnBody.indexOf('var timer = setTimeout');
+    const timeoutEnd = timeoutStart >= 0 ? fnBody.indexOf('}, FULL_CDN_TIMEOUT)', timeoutStart) : -1;
+    const timeoutBody = timeoutStart >= 0 && timeoutEnd > timeoutStart
+      ? fnBody.slice(timeoutStart, timeoutEnd)
+      : '';
     const clearsHandler = /onload\s*=|onerror\s*=/.test(timeoutBody);
     const removesNode = /removeChild/.test(timeoutBody);
     check(
       '全库数据源超时后仍保留已发出的请求',
-      fnBody !== '' && !clearsHandler && !removesNode,
-      `clearsHandler=${clearsHandler} removesNode=${removesNode}`,
+      fnBody !== '' && timeoutStart >= 0 && timeoutBody !== '' && !clearsHandler && !removesNode,
+      `timerFound=${timeoutStart >= 0} bodyLen=${timeoutBody.length} clearsHandler=${clearsHandler} removesNode=${removesNode}`,
     );
 
     // sw.js 的双份数据清理：两个 CDN 都落过盘时只留主源那份（约省 2.5MB）；
@@ -7546,6 +7566,7 @@ await acquireBrowserLock({ label: 'verify' });
       await sleep(600);
       try { await rm(profile, { recursive: true, force: true }); } catch {}
     }
+    emergencyCleanup = null;
   }
 
   const failed = results.filter((r) => !r.ok);
@@ -7561,6 +7582,8 @@ const WATCHDOG_MS = envNumber('VERIFY_TIMEOUT_MS', 8 * 60 * 1000, { min: 60000, 
 const watchdog = setTimeout(() => {
   console.error(`验收看门狗触发：超过 ${WATCHDOG_MS / 60000} 分钟未结束`);
   console.error(`已完成 ${results.length} 项，最后一项：${results[results.length - 1]?.name || '无'}`);
+  // 直接 exit 会绕过 main 的 finally：先把浏览器树/server/profile 收掉再退。
+  if (emergencyCleanup) { try { emergencyCleanup(); } catch {} }
   process.exit(1);
 }, WATCHDOG_MS);
 watchdog.unref?.();
