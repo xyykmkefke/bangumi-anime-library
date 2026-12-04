@@ -73,6 +73,17 @@ async function writeAtomic(file, content) {
   await rename(tmp, file);
 }
 
+// 缓存读取一律走这里：损坏/被截断/结构不对都当作「没有缓存」，交给调用方重抓，
+// 不能让 JSON.parse 的 SyntaxError 直接掀掉整轮（那会连离线重建也做不了）。
+async function readCache(file) {
+  try {
+    const parsed = JSON.parse(await readFile(file, 'utf8'));
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 async function requestPage(start, end, offset) {
   const payload = {
     keyword: '',
@@ -162,16 +173,25 @@ function aliasList(item) {
 }
 
 function slim(item) {
+  // 没有可用 id 的条目不能进快照：下游去重靠 item.i，undefined 会把第一条之后
+  // 同批所有条目都当成重复丢掉，且没有任何告警。
+  const id = Number(item.id);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  // 评分/话数/日期在源里可能是 null、字符串或越界值：先归一再落盘，
+  // 别把「9.9 分」「-1 话」「2024-13-40」写进快照等 check-data 事后才发现。
+  const score = Number(item.rating?.score);
+  const eps = Number(item.eps || item.total_episodes || 0);
+  const date = String(item.date || '');
   // rt 只写入季度缓存，便于以后调整题材映射时离线重算；不会进入 anime-data.js
   const tagNames = rawTagNames(item.meta_tags, item.tags);
   return {
-    i: item.id,
+    i: id,
     n: item.name || '',
     cn: item.name_cn || '',
-    d: item.date || '',
+    d: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '',
     p: item.platform || '',
-    e: item.eps || item.total_episodes || 0,
-    s: item.rating?.score || 0,
+    e: Number.isInteger(eps) && eps >= 0 ? eps : 0,
+    s: Number.isFinite(score) && score >= 0 && score <= 10 ? score : 0,
     rk: item.rating?.rank || 0,
     h: item.collection?.collect || 0,
     g: toRegion(item.meta_tags, item.tags),
@@ -187,6 +207,7 @@ async function crawlQuarter(quarter) {
   const items = [];
   let offset = 0;
   let total = Infinity;
+  let skipped = 0;
 
   while (offset < total) {
     const data = await requestPage(quarter.start, quarter.end, offset);
@@ -196,12 +217,16 @@ async function crawlQuarter(quarter) {
     total = Number.isFinite(reported) && reported > 0 ? reported : Infinity;
     const page = Array.isArray(data.data) ? data.data : [];
     for (const raw of page) {
-      if (!raw.nsfw) items.push(slim(raw));
+      if (raw.nsfw) continue;
+      const one = slim(raw);
+      if (one) items.push(one);
+      else skipped += 1;
     }
     offset += page.length;
     if (!page.length || page.length < PAGE_SIZE) break;
     if (offset < total) await sleep(DELAY_MS);
   }
+  if (skipped) console.warn(`    ${quarter.key} 跳过 ${skipped} 条无法解析的条目`);
 
   await writeAtomic(
     path.join(buildDir, `${quarter.key}.json`),
@@ -310,22 +335,26 @@ async function main() {
   for (let idx = 0; idx < quarters.length; idx += 1) {
     const quarter = quarters[idx];
     const cacheFile = path.join(buildDir, `${quarter.key}.json`);
-    let items;
 
-    if (!REFRESH && await exists(cacheFile)) {
-      items = JSON.parse(await readFile(cacheFile, 'utf8'));
+    // 缓存读取走 readCache：季度缓存是上一轮进程写的中间产物，可能被中断/手改
+    // 截断。裸 JSON.parse 会让整轮直接崩掉，连「用其余缓存离线重建」都做不到。
+    let items = (!REFRESH && await exists(cacheFile)) ? await readCache(cacheFile) : null;
+    if (items) {
+      // 命中缓存，无需联网
     } else {
-      items = [];
+      if (!REFRESH && await exists(cacheFile)) console.warn(`    ${quarter.key} 缓存损坏，改为重新抓取`);
       try {
         const count = await crawlQuarter(quarter);
-        items = JSON.parse(await readFile(cacheFile, 'utf8'));
+        items = (await readCache(cacheFile)) || [];
+        if (!items.length && count > 0) throw new Error('写入后读取缓存失败');
         fetched += 1;
         console.log(`[${idx + 1}/${quarters.length}] ${quarter.key} 抓取 ${count} 部`);
       } catch (err) {
         console.error(`[${idx + 1}/${quarters.length}] ${quarter.key} 失败：${err.message}`);
-        // 刷新失败时退回旧缓存，避免整季度数据丢失
-        if (await exists(cacheFile)) {
-          items = JSON.parse(await readFile(cacheFile, 'utf8'));
+        // 刷新失败时退回旧缓存，避免整季度数据丢失（旧缓存损坏则视为没有）
+        const oldItems = await readCache(cacheFile);
+        if (oldItems) {
+          items = oldItems;
           console.warn(`    ${quarter.key} 使用旧缓存`);
         } else {
           emptyQuarters.push(quarter.key);
@@ -336,8 +365,12 @@ async function main() {
     }
 
     for (const item of items) {
-      if (seen.has(item.i)) continue;
-      seen.add(item.i);
+      // 缓存可能是旧版本/手改产物：没有合法 id 的条目直接跳过（否则 undefined
+      // 会被 seen 当成一个键，把同批后续条目全部当重复吞掉）。
+      const id = Number(item && item.i);
+      if (!Number.isInteger(id) || id <= 0) continue;
+      if (seen.has(id)) continue;
+      seen.add(id);
       // 有原始标签时按最新映射重算，调整题材表后无需重新联网抓取
       const tg = item.rt ? genreIdsFromNames(item.rt) : (item.tg || []);
       const { rt, ...rest } = item;
