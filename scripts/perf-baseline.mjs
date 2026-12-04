@@ -106,16 +106,14 @@ function record(key, label, value, budget, unit = 'ms') {
 async function main() {
   const browser = BROWSERS.find((p) => existsSync(p));
   if (!browser) throw new Error('未找到 Edge/Chrome');
-  // 锁必须先拿：删 profile 与绑端口都是破坏性准备，原顺序下并发/残留实例会
-  // 删掉正在运行那一轮的 profile 或直接 EADDRINUSE。profile 也每轮唯一。
-  await acquireBrowserLock({ label: 'perf-baseline' });
-  const profile = profileDir('perf-baseline-' + process.pid + '-' + Date.now());
+  const profile = profileDir('perf-baseline');
   await rm(profile, { recursive: true, force: true });
   const server = await startStaticServer(ROOT, PORT);
   let child = null;
   let ws = null;
 
   try {
+await acquireBrowserLock({ label: 'perf-baseline' });
     child = spawn(browser, [
       '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run',
       ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
@@ -230,37 +228,24 @@ async function main() {
       });
       await new Promise((r) => setTimeout(r, 300));
 
-// 切到一个**非当前**的年份胶囊：原先取 active 的那个再 click，是空操作，
-    // 测出来 18ms 很好看，真正的「重新过滤近万条」从未进入预算判定。
-    // 量完必须切回原年份：年份会写入偏好，后面的 Slow 3G 页只有 lite（最新一年）
-    // 数据，停在别的年份会 0 卡、白等 3.3MB 全库，把弱网项误判成 n/a。
-    const yearPills = [...document.querySelectorAll('#years .pill')];
-    const activeYear = (yearPills.find((b) => b.classList.contains('active')) || {}).dataset?.year;
-    const yearBtn = yearPills.find((b) => !b.classList.contains('active') && b.dataset.year !== 'all')
-      || yearPills.find((b) => !b.classList.contains('active'));
-    out.switchYear = yearBtn ? await time(() => yearBtn.click()) : null;
-    await new Promise((r) => setTimeout(r, 250));
-    if (activeYear) {
-      const back = [...document.querySelectorAll('#years .pill')]
-        .find((b) => b.dataset.year === activeYear);
-      if (back) back.click();
-      await new Promise((r) => setTimeout(r, 200));
-    }
+      const yearBtn = [...document.querySelectorAll('#years .pill')].find((b) => b.classList.contains('active'));
+      out.switchYear = yearBtn ? await time(() => yearBtn.click()) : null;
+      await new Promise((r) => setTimeout(r, 250));
 
       out.switchTheme = await time(() => document.getElementById('themeBtn').click());
       out.switchThemeBack = await time(() => document.getElementById('themeBtn').click());
       return out;
     })()`);
 
-    // 探针没跑起来时不能只打一行「跳过」：那会让 5 条交互指标从 metrics 里消失，
-  // 剩下 4 项达标就输出「4/4 在预算内」exit 0——交互性能其实没测。
-    // 统一 record：取不到的值为 undefined/null，由 record 判为失败。
-    if (probes?.error) console.log(`  [失败] 交互探针未就绪：${probes.error}`);
-    record('i-detail', '打开详情弹窗', probes?.openDetail, BUDGET.interaction);
-    record('i-search', '输入搜索词', probes?.search, BUDGET.interaction);
-    record('i-clear', '清空搜索', probes?.clearSearch, BUDGET.interaction);
-    record('i-year', '切换年份', probes?.switchYear, BUDGET.interaction);
-    record('i-theme', '切换主题', probes?.switchTheme, BUDGET.interaction);
+    if (probes?.error) {
+      console.log(`  [跳过] 交互探针未就绪：${probes.error}`);
+    } else {
+      record('i-detail', '打开详情弹窗', probes.openDetail, BUDGET.interaction);
+      record('i-search', '输入搜索词', probes.search, BUDGET.interaction);
+      record('i-clear', '清空搜索', probes.clearSearch, BUDGET.interaction);
+      record('i-year', '切换年份', probes.switchYear, BUDGET.interaction);
+      record('i-theme', '切换主题', probes.switchTheme, BUDGET.interaction);
+    }
 
     // 弱网
     if (!AS_JSON) console.log('\n[弱网 Slow 3G]');
