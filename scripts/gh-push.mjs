@@ -89,8 +89,10 @@ try {
 
 // 用 name-status 区分新增/修改/删除：删除的文件不能 readFileSync，
 // 在 Git tree API 中以 sha: null 表示从远端移除。
+// --no-renames：默认开启了重命名检测，R100\told\tnew 会被下面拼成「old<TAB>new」
+// 这种不存在的路径，随后 cat-file 直接抛错；拆成 D(old)+A(new) 才能正常推送。
 // core.quotepath=false：避免中文文件名被转义成 "\347\225\..." 导致 readFileSync 失败
-const rawFiles = execFileSync('git', ['-c', 'core.quotepath=false', 'diff', '--name-status', FROM, 'HEAD'], {
+const rawFiles = execFileSync('git', ['-c', 'core.quotepath=false', 'diff', '--name-status', '--no-renames', FROM, 'HEAD'], {
   cwd: ROOT, encoding: 'utf8',
 }).trim().split(/\r?\n/).filter(Boolean);
 const files = rawFiles.map((line) => {
@@ -100,6 +102,14 @@ const files = rawFiles.map((line) => {
 
 if (!files.length) {
   fail(`${FROM}..HEAD 没有文件变更，请先 commit。`);
+}
+
+// 只允许从 main 发布：脚本把 --from..HEAD 的结果直接写到远端 main。在功能分支上
+// 运行会把分支内容静默推到 main——下面「构造 tree == 本地 HEAD tree」的校验比的是
+// 同一个 HEAD，识别不出「推错分支」。dry-run 也要拦，避免照着计划真跑。
+const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
+if (branch !== 'main') {
+  fail(`当前分支是 ${branch}，gh-push 只从 main 发布；请先切回 main 再重试。`);
 }
 
 const headSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
@@ -270,13 +280,22 @@ if (NO_TAG) {
   // 而报错给的下一步是 `git fetch --tags`——本机 HTTPS 不通，这句提示根本执行不了。
   // 远端提交对象通常就在本地（上面刚更新过 origin/main），直接打本地注释标签即可；
   // 对象确实没取回时只说一句，不阻断发布。
+  // 对象在本地就建标签；不在就只提示，不阻断发布。两个动作分开 try：
+// 合成一个 try 时，tag.gpgSign=true / 同名冲突 / 权限失败都会被误报成
+  // 「提交对象不在本地，去 git fetch --tags」。
+  let hasCommitObject = false;
   try {
     execFileSync('git', ['cat-file', '-t', commit.sha], { cwd: ROOT, stdio: 'ignore' });
-    if (!execFileSync('git', ['tag', '--list', TAG], { cwd: ROOT, encoding: 'utf8' }).trim()) {
+    hasCommitObject = true;
+  } catch {}
+  if (!hasCommitObject) {
+    console.log('本地标签未创建（提交对象不在本地）：请在有网络的机器上 git fetch --tags，或等下次推送时补上');
+  } else if (!execFileSync('git', ['tag', '--list', TAG], { cwd: ROOT, encoding: 'utf8' }).trim()) {
+    try {
       execFileSync('git', ['tag', '-a', TAG, commit.sha, '-m', TAG], { cwd: ROOT, stdio: 'ignore' });
       console.log('已创建本地标签', TAG);
+    } catch (e) {
+      console.log(`本地标签创建失败：${String(e.stderr || e.message || '').split('\n')[0]}`);
     }
-  } catch (e) {
-    console.log(`本地标签未创建（提交对象不在本地）：请在有网络的机器上 git fetch --tags，或等下次推送时补上`);
   }
 }
