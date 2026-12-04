@@ -19,6 +19,16 @@ import { assertFlags } from './args.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HTML = path.join(ROOT, 'index.html');
+// 打补丁期间把原文落盘一份：只放内存时，强杀/关终端/断电都会让 index.html
+// 永久停在缺陷态（Windows 的 SIGTERM 是 TerminateProcess，监听器不会执行）。
+const BAK = HTML + '.revcheck.bak';
+
+// 同目录 tmp+rename：写一半被杀不会留下半截 HTML。
+async function writeAtomic(file, content) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  await fs.writeFile(tmp, content, 'utf8');
+  await fs.rename(tmp, file);
+}
 
 // 每条：断言标题（用于在输出里定位）、修复后片段、修复前片段
 const CASES = [
@@ -764,7 +774,18 @@ function run(cmd, args, opts = {}) {
 }
 
 async function main() {
-  const original = await fs.readFile(HTML, 'utf8');
+  let original = await fs.readFile(HTML, 'utf8');
+
+  // 上次被打断留下的备份：先用它把 index.html 还原，再判断「缺陷态」。
+  // 强杀/关窗/断电时内存里的原文明明还有一份（BAK），不还原就只能靠人工
+  // git checkout —— 而人工往往不知道文件已经被改过。
+  let bak = null;
+  try { bak = await fs.readFile(BAK, 'utf8'); } catch {}
+  if (bak != null && bak !== original) {
+    await writeAtomic(HTML, bak);
+    original = bak;
+    console.error('!! 检测到上次运行遗留的 ' + path.basename(BAK) + '，已把 index.html 还原到备份内容');
+  }
 
   // 开工前自检：上次运行是不是被中断、把 index.html 留在了「缺陷态」？
   //
@@ -801,6 +822,12 @@ async function main() {
   };
   restoreOnSignal('SIGTERM');
   restoreOnSignal('SIGINT');
+  restoreOnSignal('SIGHUP');
+  if (process.platform === 'win32') restoreOnSignal('SIGBREAK');
+
+  // 打补丁前先把原文落盘（原子写）：后面每一轮都从这份备份还原，
+  // 进程被强杀也能靠下一次启动自动还原。
+  await writeAtomic(BAK, original);
 
   // --only=关键词 只跑名称包含该关键词的 case：单条排查时不必等整套 16 分钟
   // 支持逗号分隔多个关键词（--only=A,B），方便按批次反向验证而不用开并行
@@ -814,6 +841,14 @@ async function main() {
   const cases = keys.length
     ? CASES.filter((c) => keys.some((k) => c.name.indexOf(k) >= 0))
     : CASES;
+  // --only 拼错/改名后一条都不匹配时，空循环会输出「合计 0 条，异常 0 条」并
+  // exit 0——看起来像「反向验证通过」，实际一条都没跑。
+  if (keys.length && !cases.length) {
+    await fs.rm(BAK, { force: true });
+    console.error(`--only=${only} 没有匹配任何用例（共 ${CASES.length} 条），请检查拼写。`);
+    process.exitCode = 2;
+    return;
+  }
 
   for (const c of cases) {
     if (original.indexOf(c.after) < 0) {
@@ -821,15 +856,25 @@ async function main() {
       continue;
     }
     const patched = original.replace(c.after, c.before);
-    await fs.writeFile(HTML, patched, 'utf8');
+    await writeAtomic(HTML, patched);
     let out = '';
+    let conflicted = false;
     try {
       const r = await run('node', ['scripts/verify.mjs']);
       out = r.out;
     } catch (e) {
       out = 'RUN-ERROR ' + e.message;
     } finally {
-      await fs.writeFile(HTML, original, 'utf8');
+      // 还原前先看文件还是不是我们打的那个补丁：运行期间被用户/其它脚本改过
+      // 就既不覆盖也不报 YES，把冲突说清楚（备份留在 BAK 供人工取回）。
+      let now = null;
+      try { now = await fs.readFile(HTML, 'utf8'); } catch {}
+      if (now === patched) {
+        await writeAtomic(HTML, original);
+      } else if (now !== original) {
+        conflicted = true;
+        console.error(`!! ${c.name}：运行期间 index.html 被外部修改，跳过还原；原文备份在 ${path.basename(BAK)}`);
+      }
     }
     // 该断言行以 FAIL 开头即说明反向验证成功
     const lines = out.split(/\r?\n/);
@@ -843,7 +888,7 @@ async function main() {
     const failed = line ? /^FAIL/.test(line.trim()) : false;
     results.push({
       name: c.name,
-      status: failed ? 'OK-已FAIL' : 'BAD-仍PASS',
+      status: conflicted ? 'BAD-外部修改冲突' : (failed ? 'OK-已FAIL' : 'BAD-仍PASS'),
       line: (line || '（未在输出中找到该断言行）').trim(),
       total: (totalLine || '').trim(),
       failedNames: (failLine || '').trim(),
@@ -863,6 +908,12 @@ async function main() {
   });
   console.log('文件已还原:', restored === original ? 'YES' : 'NO');
   const bad = results.filter((r) => r.status !== 'OK-已FAIL');
+  // 全部干净还原才删备份；有冲突/未还原时保留，供人工取回原文。
+  if (restored === original && !bad.some((r) => r.status === 'BAD-外部修改冲突')) {
+    try { await fs.rm(BAK, { force: true }); } catch {}
+  } else {
+    console.error(`!! 备份保留在 ${path.basename(BAK)}`);
+  }
   console.log(`\n合计 ${results.length} 条，反向验证成功 ${results.length - bad.length} 条，异常 ${bad.length} 条`);
   process.exitCode = bad.length ? 1 : 0;
 }
