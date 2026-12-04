@@ -26,6 +26,9 @@ const BUDGET = {
   cards: 1500,          // 首屏卡片可交互
   dcl: 1500,            // DOMContentLoaded
   interaction: 100,     // 单次交互响应（任意一项）
+  // 搜索类单独预算：输入框有 140ms 防抖（产品刻意行为），端到端计时必然含它，
+  // 用 100ms 会把它判成性能退化。400ms = 防抖 + 渲染 + 余量。
+  search: 400,
   slow3gCards: 25000,   // Slow 3G 下首屏卡片可交互
 };
 
@@ -48,12 +51,15 @@ async function getDebugPage() {
     try {
       const res = await fetch(`http://127.0.0.1:${CDP_PORT}/json`);
       const list = await res.json();
-      const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+      // 只认本轮本地服务器上的页面：端口被残留实例占用时，随便挑一个 page
+      // 会把上一轮/别的浏览器当成被测对象，得到一份来源不明的数字。
+      const page = list.find((t) => t.type === 'page'
+        && String(t.url).startsWith(`http://127.0.0.1:${PORT}/`) && t.webSocketDebuggerUrl);
       if (page) return page;
     } catch {}
     await sleep(200);
   }
-  throw new Error('未找到 CDP 页面');
+  throw new Error('未找到本轮页面（调试端口上只有非目标页）');
 }
 
 function createCdp(ws) {
@@ -109,6 +115,10 @@ async function main() {
   // 锁必须先拿：删 profile 与绑端口都是破坏性准备，原顺序下并发/残留实例会
   // 删掉正在运行那一轮的 profile 或直接 EADDRINUSE。profile 也每轮唯一。
   await acquireBrowserLock({ label: 'perf-baseline' });
+  // 调试端口被残留浏览器占用时，新实例会静默退出、脚本连到旧页面上测量。
+  // 先探测再 spawn，把「测了别人的页面」变成明确失败。
+  const portBusy = await fetch(`http://127.0.0.1:${CDP_PORT}/json`).then(() => true).catch(() => false);
+  if (portBusy) throw new Error(`调试端口 ${CDP_PORT} 已被占用（可能有残留浏览器），请先关闭后重试`);
   const profile = profileDir('perf-baseline-' + process.pid + '-' + Date.now());
   await rm(profile, { recursive: true, force: true });
   const server = await startStaticServer(ROOT, PORT);
@@ -202,53 +212,107 @@ async function main() {
       if (n > 0) break;
       await sleep(100);
     }
+    // 等全库数据就绪再测交互：3.3MB 解析 + 数百卡重排在 idle 回调里，
+    // 不等它会把后台工作算进交互耗时（100ms 预算下偶发假失败）。
+    for (let i = 0; i < 150; i += 1) {
+      const ready = await cdp.evaluate('window.__FULL_DATA_READY === true').catch(() => false);
+      if (ready) break;
+      await sleep(100);
+    }
     await sleep(600);
 
     const probes = await cdp.evaluate(`(async () => {
-      const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const time = async (fn) => { const t = performance.now(); await fn(); await raf(); return Math.round(performance.now() - t); };
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const waitFor = async (fn, limit) => {
+        const t0 = performance.now();
+        while (performance.now() - t0 < limit) { if (fn()) return true; await sleep(10); }
+        return false;
+      };
+      const median = (arr) => {
+        const v = arr.filter((x) => x != null).sort((a, b) => a - b);
+        return v.length ? v[Math.floor(v.length / 2)] : null;
+      };
+      const modal = () => document.getElementById('modal');
+      const snap = () => (document.getElementById('resultCount') || {}).textContent + '|'
+        + (((document.querySelector('#grid .card[data-id]') || {}).dataset) || {}).id;
       const out = {};
-      const card = document.querySelector('#grid .card .card-link');
-      if (!card) return { error: 'no-card' };
+      if (!document.querySelector('#grid .card .card-link')) return { error: 'no-card' };
 
-      out.openDetail = await time(() => card.click());
-      await new Promise((r) => setTimeout(r, 150));
-      const closeBtn = document.getElementById('modalClose') || document.querySelector('#modal [data-close]');
-      if (closeBtn) closeBtn.click(); else document.getElementById('modal')?.click();
-      await new Promise((r) => setTimeout(r, 250));
+      // 详情：到弹窗真正可见为止（含点击后的渲染），跑 3 次取中位数
+      const detailRuns = [];
+      for (let i = 0; i < 3; i += 1) {
+        const card = document.querySelector('#grid .card .card-link');
+        if (!card) { detailRuns.push(null); break; }
+        const t = performance.now();
+        card.click();
+        const ok = await waitFor(() => modal() && !modal().hidden, 2000);
+        detailRuns.push(ok ? Math.round(performance.now() - t) : null);
+        const closeBtn = document.getElementById('modalClose') || document.querySelector('#modal [data-close]');
+        if (closeBtn) closeBtn.click(); else if (modal()) modal().click();
+        await waitFor(() => !modal() || modal().hidden, 1500);
+        await sleep(120);
+      }
+      out.openDetail = median(detailRuns);
 
+      // 搜索/清空：到结果栏或首卡真的变化/恢复为止，跨过 140ms 防抖与渲染
       const input = document.getElementById('search');
-      out.search = await time(() => {
+      const base = snap();
+      const searchRuns = [];
+      const clearRuns = [];
+      for (let i = 0; i < 3; i += 1) {
+        const t1 = performance.now();
         input.value = '之';
         input.dispatchEvent(new Event('input', { bubbles: true }));
-      });
-      await new Promise((r) => setTimeout(r, 300));
-
-      out.clearSearch = await time(() => {
+        const changed = await waitFor(() => snap() !== base, 2500);
+        searchRuns.push(changed ? Math.round(performance.now() - t1) : null);
+        const t2 = performance.now();
         input.value = '';
         input.dispatchEvent(new Event('input', { bubbles: true }));
-      });
-      await new Promise((r) => setTimeout(r, 300));
+        const restored = await waitFor(() => snap() === base, 2500);
+        clearRuns.push(restored ? Math.round(performance.now() - t2) : null);
+        await sleep(100);
+      }
+      out.search = median(searchRuns);
+      out.clearSearch = median(clearRuns);
 
-// 切到一个**非当前**的年份胶囊：原先取 active 的那个再 click，是空操作，
-    // 测出来 18ms 很好看，真正的「重新过滤近万条」从未进入预算判定。
-    // 量完必须切回原年份：年份会写入偏好，后面的 Slow 3G 页只有 lite（最新一年）
-    // 数据，停在别的年份会 0 卡、白等 3.3MB 全库，把弱网项误判成 n/a。
-    const yearPills = [...document.querySelectorAll('#years .pill')];
-    const activeYear = (yearPills.find((b) => b.classList.contains('active')) || {}).dataset?.year;
-    const yearBtn = yearPills.find((b) => !b.classList.contains('active') && b.dataset.year !== 'all')
-      || yearPills.find((b) => !b.classList.contains('active'));
-    out.switchYear = yearBtn ? await time(() => yearBtn.click()) : null;
-    await new Promise((r) => setTimeout(r, 250));
-    if (activeYear) {
-      const back = [...document.querySelectorAll('#years .pill')]
-        .find((b) => b.dataset.year === activeYear);
-      if (back) back.click();
-      await new Promise((r) => setTimeout(r, 200));
-    }
+      // 年份：切到非当前年份并等 active 真的换过去；量完切回原年份
+      const activeOf = () => {
+        const b = [...document.querySelectorAll('#years .pill')].find((x) => x.classList.contains('active'));
+        return b ? b.dataset.year : null;
+      };
+      const originalYear = activeOf();
+      const yearRuns = [];
+      for (let i = 0; i < 3; i += 1) {
+        const pills = [...document.querySelectorAll('#years .pill')];
+        const target = pills.find((b) => !b.classList.contains('active') && b.dataset.year !== 'all')
+          || pills.find((b) => !b.classList.contains('active'));
+        if (!target) { yearRuns.push(null); break; }
+        const want = target.dataset.year;
+        const t = performance.now();
+        target.click();
+        const ok = await waitFor(() => activeOf() === want, 2500);
+        yearRuns.push(ok ? Math.round(performance.now() - t) : null);
+        const back = [...document.querySelectorAll('#years .pill')].find((b) => b.dataset.year === originalYear);
+        if (back) back.click();
+        await waitFor(() => activeOf() === originalYear, 2500);
+        await sleep(100);
+      }
+      out.switchYear = median(yearRuns);
 
-      out.switchTheme = await time(() => document.getElementById('themeBtn').click());
-      out.switchThemeBack = await time(() => document.getElementById('themeBtn').click());
+      // 主题：切到另一个主题并等 data-theme 变化；量完切回
+      const themeRuns = [];
+      for (let i = 0; i < 3; i += 1) {
+        const root = document.documentElement;
+        const prev = root.getAttribute('data-theme');
+        const t = performance.now();
+        document.getElementById('themeBtn').click();
+        const ok = await waitFor(() => root.getAttribute('data-theme') !== prev, 1500);
+        themeRuns.push(ok ? Math.round(performance.now() - t) : null);
+        document.getElementById('themeBtn').click();
+        await waitFor(() => root.getAttribute('data-theme') === prev, 1500);
+        await sleep(80);
+      }
+      out.switchTheme = median(themeRuns);
       return out;
     })()`);
 
@@ -257,8 +321,8 @@ async function main() {
     // 统一 record：取不到的值为 undefined/null，由 record 判为失败。
     if (probes?.error) console.log(`  [失败] 交互探针未就绪：${probes.error}`);
     record('i-detail', '打开详情弹窗', probes?.openDetail, BUDGET.interaction);
-    record('i-search', '输入搜索词', probes?.search, BUDGET.interaction);
-    record('i-clear', '清空搜索', probes?.clearSearch, BUDGET.interaction);
+    record('i-search', '输入搜索词', probes?.search, BUDGET.search);
+    record('i-clear', '清空搜索', probes?.clearSearch, BUDGET.search);
     record('i-year', '切换年份', probes?.switchYear, BUDGET.interaction);
     record('i-theme', '切换主题', probes?.switchTheme, BUDGET.interaction);
 
