@@ -179,12 +179,22 @@ for (const { status, path: rel } of files) {
   // 实测踩过：v1.6.34 的文档同步（只有 .md 改动）被这条卡住，而代码提交因为
   // 恰好只改了 LF 文件才侥幸通过。判据：任何要计算 blob SHA 的地方都必须读 HEAD，
   // 读工作区等于把换行符转换也算进内容里。
+  // mode 也必须取自 HEAD：tree SHA 包含 mode，写死 100644 时，可执行脚本
+  // （100755）或符号链接（120000）会让构造 tree 与本地必然不等、发布被卡住。
+  const lsTree = execFileSync('git', ['ls-tree', 'HEAD', '--', rel], { cwd: ROOT, encoding: 'utf8' }).trim();
+  if (!lsTree) fail(`无法从 HEAD 读取 ${rel} 的 tree 条目`);
+  const [meta] = lsTree.split('\t');
+  const [mode, type] = meta.split(' ');
+  if (type !== 'blob') {
+    // 子模块（commit）不能当普通 blob 推；直接说清楚，别等 tree 不一致再让人猜
+    fail(`${rel} 在 HEAD 中是 ${type}（${mode}），gh-push 只支持普通文件与符号链接。`);
+  }
   const blob = ghJson([`--method`, 'POST', `repos/${REPO}/git/blobs`], {
     content: execFileSync('git', ['cat-file', 'blob', `HEAD:${rel}`], { cwd: ROOT, maxBuffer: 64 * 1024 * 1024 }).toString('base64'),
     encoding: 'base64',
   });
-  tree.push({ path: rel, mode: '100644', type: 'blob', sha: blob.sha });
-  console.log('blob', rel, blob.sha.slice(0, 7));
+  tree.push({ path: rel, mode, type: 'blob', sha: blob.sha });
+  console.log('blob', rel, blob.sha.slice(0, 7), mode);
 }
 
 const newTree = ghJson([`--method`, 'POST', `repos/${REPO}/git/trees`], {
@@ -205,15 +215,31 @@ const commit = ghJson([`--method`, 'POST', `repos/${REPO}/git/commits`], {
   author: { name: authorName, email: authorEmail, date: new Date().toISOString() },
   committer: { name: authorName, email: authorEmail, date: new Date().toISOString() },
 });
-gh([`--method`, 'PATCH', `repos/${REPO}/git/refs/heads/main`], {
-  sha: commit.sha,
-  force: false,
-});
+try {
+  gh([`--method`, 'PATCH', `repos/${REPO}/git/refs/heads/main`], {
+    sha: commit.sha,
+    force: false,
+  });
+} catch (e) {
+  // 从读基线到 PATCH 之间远端被别人推进：GitHub 返回 422「Update is not a fast
+  // forward」。原始异常只有 gh 的 stderr，读的人不知道「没推上去」还是「推坏了」。
+  const msg = String(e.stderr || e.message || '');
+  if (/422|not a fast forward|Update is not a fast forward/i.test(msg)) {
+    fail('远端 main 已被他人推进（非快进），本次未推送；请重新运行本脚本以基于最新远端重建。');
+  }
+  throw e;
+}
 console.log('已更新 main →', commit.sha);
 
 const after = ghJson([`repos/${REPO}/git/ref/heads/main`]);
 if (after.object.sha !== commit.sha) fail(`远端 main 更新后校验失败：${after.object.sha} != ${commit.sha}`);
-console.log('tree 校验一致:', localTree);
+// 复核远端提交的 tree 是否真等于本地 HEAD：上面只比 ref 指针与刚写入的 commit.sha，
+// 打印「tree 校验一致」其实是 commit 之前的结论。这里按 API 重新读一次。
+const pushed = ghJson([`repos/${REPO}/git/commits/${commit.sha}`]);
+if (!pushed.tree || pushed.tree.sha !== localTree) {
+  fail(`推送后复核失败：远端提交 tree ${pushed.tree && pushed.tree.sha} != 本地 HEAD tree ${localTree}`);
+}
+console.log('推送后复核一致:', localTree);
 
 // 记录本次实际推送的远端状态：origin/main 跟踪引用可能因网络滞后，doctor 以此为准
 try {
