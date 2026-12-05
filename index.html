@@ -4504,7 +4504,7 @@
       label: '撤销',
       fn: function () {
         ids.forEach(function (id) { clearDeleted(id); });
-        Object.keys(snapshot).forEach(function (id) { myMap[id] = snapshot[id]; });
+        Object.keys(snapshot).forEach(function (id) { myMap[id] = restoredEntry(snapshot[id]); });
         ids.forEach(function (id) {
           if (!snapshot[id]) delete myMap[id];
         });
@@ -5144,6 +5144,13 @@
     return { s: status, t: ts, ep: 0, u: ts };
   }
 
+  // 撤销「移出/清空/导入」的恢复动作同样是一次修改：删除时已写入墓碑并可能在
+  // 2.5s 内推上云端，恢复若沿用旧 u，mergeRemote 的「墓碑 >= u ⇒ 删除」会把它
+  // 再删一次（界面先显示「已恢复」，随后无声消失，进度与状态一起丢）。
+  function restoredEntry(entry) {
+    return { s: entry.s, t: entry.t, ep: entry.ep, u: Date.now() };
+  }
+
   // 卡片直接加入 / 移出，不打开详情
   function toggleMine(id) {
     var item = byId.get(id);
@@ -5157,7 +5164,7 @@
       toast('已移出我的番剧：' + (item.cn || item.n), {
         label: '撤销',
         fn: function () {
-          myMap[id] = prev;
+          myMap[id] = restoredEntry(prev);
           clearDeleted(id);
           saveMine();
           render();
@@ -6284,7 +6291,7 @@
       toast('已移出我的番剧：' + (ritem ? (ritem.cn || ritem.n || '') : ''), {
         label: '撤销',
         fn: function () {
-          myMap[id] = rprev;
+          myMap[id] = restoredEntry(rprev);
           clearDeleted(id);
           if (!saveMine()) return;
           render();
@@ -6389,7 +6396,7 @@
       toast('已移除：' + name, {
         label: '撤销',
         fn: function () {
-          myMap[id] = dprev;
+          myMap[id] = restoredEntry(dprev);
           clearDeleted(id);
           if (!saveMine()) return;
           render();
@@ -7098,7 +7105,7 @@
                 return;
               }
               // 原本存在：恢复成导入前的状态
-              myMap[id] = { s: pre.s, t: pre.t, ep: pre.ep, u: pre.u };
+              myMap[id] = restoredEntry(pre);
               clearDeleted(id);
               rolled += 1;
             });
@@ -7146,7 +7153,7 @@
         // 原来 2 部全丢（finalCount=1，restoredOriginals=false）。
         Object.keys(snapshot).forEach(function (id) {
           // 已被重新加入的点保留现在那条（可能是用户在别处改了状态），不覆盖
-          if (!myMap[id]) myMap[id] = snapshot[id];
+          if (!myMap[id]) myMap[id] = restoredEntry(snapshot[id]);
         });
         persistDeleted();
         if (!saveMine()) return;
@@ -7317,6 +7324,31 @@
       foreign.code = 'REMOTE_INVALID';
       throw foreign;
     }
+    // 远端内容是可编辑的外部输入：校验应用标识与版本，避免把外来/未来格式
+    // 当成本应用数据合并，随后又被 buildPayload 整份覆盖。
+    if (parsed.app != null && parsed.app !== 'yuc-anime-list') {
+      var foreignApp = new Error('远端 Gist 不是本应用的同步文件，已暂停同步以免覆盖');
+      foreignApp.code = 'REMOTE_INVALID';
+      throw foreignApp;
+    }
+    var ver = parsed.version == null ? 2 : Number(parsed.version);
+    if (!Number.isInteger(ver) || ver < 1 || ver > 3) {
+      var foreignVer = new Error('远端同步文件版本不受支持（v' + parsed.version + '），已暂停同步以免覆盖');
+      foreignVer.code = 'REMOTE_INVALID';
+      throw foreignVer;
+    }
+    if (Array.isArray(parsed.deleted)) {
+      var badDel = new Error('远端同步文件的删除记录结构异常，已暂停同步以免覆盖');
+      badDel.code = 'REMOTE_INVALID';
+      throw badDel;
+    }
+    var itemCount = Array.isArray(parsed.items) ? parsed.items.length : 0;
+    var delCount = parsed.deleted ? Object.keys(parsed.deleted).length : 0;
+    if (itemCount > 50000 || delCount > 50000) {
+      var tooBig = new Error('远端同步文件条目异常多，已暂停同步以免覆盖');
+      tooBig.code = 'REMOTE_INVALID';
+      throw tooBig;
+    }
     return parsed;
   }
 
@@ -7410,6 +7442,8 @@
   }
 
   function gistCreate(cfg, body) {
+    // 已换代（用户断开/换令牌）：在途流程不得再创建 Gist 或回写配置
+    if (cfg.__epoch != null && cfg.__epoch !== cfgEpoch) return Promise.resolve(null);
     return gistRequest(cfg, 'POST', '/gists', body).then(function (g) {
       cfg.gistId = g.id;
       syncStamp = { etag: g.__etag || '', updatedAt: g.updated_at || '' };
@@ -7420,11 +7454,16 @@
 
   // 冲突重推：远端在我们合并之后又被改过，重新拉取并按时间戳合并，再用最新状态重试
   function gistRepush(cfg, attempt) {
+    var epoch = cfg.__epoch;
     return gistPull(cfg).then(function (remote) {
+      // 冲突重推发生在 syncNow 的两次 epoch 检查之间：期间用户可能已断开/换令牌，
+      // 此时把远端内容合并回本地或继续推送，都会越过 cfgEpoch 保护。
+      if (epoch != null && epoch !== cfgEpoch) return null;
       if (mergeRemote(remote)) {
         saveMine({ fromSync: true });
         render();
       }
+      if (epoch != null && epoch !== cfgEpoch) return null;
       return gistPush(cfg, buildPayload(), attempt + 1);
     });
   }
@@ -7441,6 +7480,8 @@
     var path = '/gists/' + encodeURIComponent(cfg.gistId);
     // 条件写入：先确认远端自上次拉取后没被别的设备改过，避免直接覆盖对方的改动
     return gistRequest(cfg, 'GET', path).then(function (g) {
+      // 拿到最新远端之后、写入之前再验一次世代号：GET 期间用户可能已断开
+      if (cfg.__epoch != null && cfg.__epoch !== cfgEpoch) return null;
       // 远端自上次拉取后被改过：重新合并再推。注意这里不能用 `attempt < 3 &&` 短路——
       // attempt 到上限时若跳过检查，If-Match 用的就是刚刚 GET 到的最新 ETag，永远命中，
       // 条件写入形同虚设，会用旧 payload 把对方这期间的改动直接覆盖掉
