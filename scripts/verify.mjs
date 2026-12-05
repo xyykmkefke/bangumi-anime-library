@@ -2612,8 +2612,13 @@ await acquireBrowserLock({ label: 'verify' });
     })()`);
     check('卡片语义为 article + 链接，操作按钮独立', cardSem === 'ARTICLE|-|true|true|1', cardSem);
 
-    // 筛选 chips：可看到当前条件并单独移除
+    // 筛选 chips：可看到当前条件并单独移除。
+    // 平台筛选只在「全部番剧」参与过滤：本用例必须先切回全部页（此前的用例会把 tab
+    // 停在「我的」），否则断言的是「我的页也显示平台 chip」这个幽灵行为。顺带反向
+    // 断言：带着 platform 条件切到我的页时，不应再出现平台 chip。
     const chipInfo = await cdp.evaluate(`(async () => {
+      document.querySelectorAll('.tab')[0].click();
+      await new Promise((r) => setTimeout(r, 250));
       const sel = document.getElementById('platform');
       const opt = [...sel.options].find((o) => o.value !== 'all');
       sel.value = opt.value;
@@ -2624,9 +2629,26 @@ await acquireBrowserLock({ label: 'verify' });
       const shown = !box.hidden && !!chip;
       if (chip) chip.querySelector('button').click();
       await new Promise((r) => setTimeout(r, 350));
-      return [shown, document.getElementById('platform').value, box.hidden].join('|');
+      const afterRemove = [document.getElementById('platform').value, box.hidden];
+      // 真正带着 platform 条件切到我的页（只改 select.value 不会改 state，必须派发
+      // change 才复现「从全部页带条件切过来」的场景），平台 chip 不应出现。
+      sel.value = opt.value;
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 350));
+      document.querySelectorAll('.tab')[1].click();
+      await new Promise((r) => setTimeout(r, 300));
+      const minePlatformChips = [...box.querySelectorAll('.chip')]
+        .filter((c) => c.textContent.indexOf('平台') >= 0).length;
+      // 复位：回到全部页并清掉平台条件，避免污染后续用例
+      document.querySelectorAll('.tab')[0].click();
+      await new Promise((r) => setTimeout(r, 250));
+      sel.value = 'all';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 350));
+      return [shown, afterRemove[0], afterRemove[1], minePlatformChips].join('|');
     })()`);
-    check('已启用筛选用 chips 展示并可移除', chipInfo === 'true|all|true', chipInfo);
+    check('已启用筛选用 chips 展示并可移除，且我的页不显示无效平台 chip',
+      chipInfo === 'true|all|true|0', chipInfo);
 
     // 移出后可撤销
     const undoInfo = await cdp.evaluate(`(async () => {
