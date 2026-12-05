@@ -6076,6 +6076,7 @@ await acquireBrowserLock({ label: 'verify' });
         if (k === GIST) { const e = new Error('quota'); e.name = 'QuotaExceededError'; throw e; }
         return orig.call(this, k, v);
       };
+      try {
       const syncBtn = document.getElementById('syncBtn');
       if (syncBtn) syncBtn.click();
       await new Promise((r) => setTimeout(r, 400));
@@ -6090,8 +6091,10 @@ await acquireBrowserLock({ label: 'verify' });
         toast: (document.getElementById('toast').textContent || '').slice(0, 80),
         stored: localStorage.getItem(GIST),
       };
-      Storage.prototype.setItem = orig;
       return out;
+      } finally {
+        Storage.prototype.setItem = orig;
+      }
     })()`).catch((e) => ({ err: e.message }));
     check('令牌保存失败时不报「已连接」而明确说失败',
       tokenFail && tokenFail.stored === null &&
@@ -6698,14 +6701,16 @@ await acquireBrowserLock({ label: 'verify' });
       document.querySelectorAll('.tab')[0].click();
       await sleep(500);
       const btn = document.querySelector('#grid .card [data-act="toggle"]');
-      if (btn) btn.click();
+      if (!btn) return { err: 'no-card' };
+      btn.click();
       await sleep(800);
       const stillShown = !warn.hidden;
       localStorage.removeItem('yuc_my_anime_v1');
-      return { stillShown, text: warn.textContent.slice(0, 16) };
+      return { stillShown, clicked: true, text: warn.textContent.slice(0, 16) };
     })()`).catch((e) => ({ err: e.message }));
     check('别人的警告不会被写入成功顺手清掉（只撤自己那条）',
-      warnOwnerKeep && warnOwnerKeep.stillShown === true, JSON.stringify(warnOwnerKeep));
+      warnOwnerKeep && warnOwnerKeep.clicked === true && warnOwnerKeep.stillShown === true,
+      JSON.stringify(warnOwnerKeep));
 
     // ⑳ 墓碑写不进时不能解封同步：注释写「写不进就保持暂停」，代码却无条件清零。
     //    磁盘上 DEL_KEY 还是损坏内容、内存里却认定墓碑可用，下次同步推空墓碑上去，
@@ -6727,6 +6732,7 @@ await acquireBrowserLock({ label: 'verify' });
         if (k === DEL) { const e = new Error('quota'); e.name = 'QuotaExceededError'; throw e; }
         return origSet.call(this, k, v);
       };
+      try {
       const anyId = (window.ANIME_DATA || [])[0] && (window.ANIME_DATA || [])[0].i;
       const payload = { app: 'yuc-anime-list', version: 3,
         items: [{ id: Number(anyId), status: 'done', ep: 1 }], deleted: {} };
@@ -6736,7 +6742,9 @@ await acquireBrowserLock({ label: 'verify' });
       input.files = dt.files;
       input.dispatchEvent(new Event('change', { bubbles: true }));
       await sleep(1500);
-      Storage.prototype.setItem = origSet;
+      } finally {
+        Storage.prototype.setItem = origSet;
+      }
       // 导入后手动点一次同步：仍被拦着 → 状态栏还是「删除记录损坏」
       const syncBtn = document.getElementById('syncBtn');
       if (syncBtn) syncBtn.click();
