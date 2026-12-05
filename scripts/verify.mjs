@@ -150,6 +150,12 @@ async function main() {
 
   try {
 await acquireBrowserLock({ label: 'verify' });
+    // 固定调试端口被残留浏览器占用时，新实例会静默退出，脚本连到旧页面上跑
+    // 完整套——结果来源不明。先探测再 spawn。
+    const portBusy = await fetch(`http://127.0.0.1:${CDP_PORT}/json`).then(() => true).catch(() => false);
+    if (portBusy) {
+      throw new Error(`调试端口 ${CDP_PORT} 已被占用（可能有残留浏览器），请关闭后重试`);
+    }
     child = spawn(
       browser,
       [
@@ -181,6 +187,9 @@ await acquireBrowserLock({ label: 'verify' });
     const cdp = createCdp(ws);
     await cdp.send('Runtime.enable');
     await cdp.send('Page.enable');
+    // headless 下 document.activeElement 会受窗口焦点影响；开启焦点仿真后，
+    // 焦点类断言（如「跳转链接把焦点移到列表」）不再随窗口态假红。
+    try { await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }); } catch {}
 
     // 下载一律收进项目内：导出类用例若漏了 stub，文件也只落 .loop/tmp/verify-dl，
     // 不会再写进用户 Downloads。末尾「真下载」用例会重设同一个目录。
@@ -5885,6 +5894,7 @@ await acquireBrowserLock({ label: 'verify' });
       ]));
       document.getElementById('viewsBtn').click();
       await sleep(450);
+      const origPrompt = window.prompt;
       window.prompt = () => '存不下';
       const orig = Storage.prototype.setItem;
       Storage.prototype.setItem = function (k, v) {
@@ -5895,10 +5905,15 @@ await acquireBrowserLock({ label: 'verify' });
         }
         return orig.call(this, k, v);
       };
-      document.querySelector('[data-view-save]').click();
-      await sleep(550);
-      const txt = document.getElementById('toast').textContent || '';
-      Storage.prototype.setItem = orig;
+      let txt = '';
+      try {
+        document.querySelector('[data-view-save]').click();
+        await sleep(550);
+        txt = document.getElementById('toast').textContent || '';
+      } finally {
+        Storage.prototype.setItem = orig;
+        window.prompt = origPrompt;
+      }
       const list = JSON.parse(localStorage.getItem('yuc_views_v1') || '[]').map((v) => v.name);
       return { saidSaved: /已保存视图/.test(txt), saidFailed: /失败/.test(txt), toast: txt.slice(0, 60), list };
     })()`).catch((e) => ({ err: e.message }));
@@ -6671,11 +6686,14 @@ await acquireBrowserLock({ label: 'verify' });
         if (k === KEY) { const e = new Error('quota'); e.name = 'QuotaExceededError'; throw e; }
         return origSet.call(this, k, v);
       };
-      pick(0).click();
-      await sleep(700);
+      try {
+        pick(0).click();
+        await sleep(700);
+      } finally {
+        // 阶段 B：存储恢复，点另一张卡片，应当写成功
+        Storage.prototype.setItem = origSet;
+      }
       const fail = { hidden: warn.hidden, text: warn.textContent.slice(0, 18) };
-      // 阶段 B：存储恢复，点另一张卡片，应当写成功
-      Storage.prototype.setItem = origSet;
       pick(1).click();
       await sleep(800);
       const ok = {
