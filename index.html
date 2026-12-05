@@ -3607,7 +3607,7 @@
   function renderStatusRow() {
     var counts = { all: 0, want: 0, doing: 0, done: 0, drop: 0 };
     Object.keys(myMap).forEach(function (id) {
-      if (!byId.has(id)) return;
+      if (!inLibrary(id)) return;
       var e = myMap[id];
       counts.all += 1;
       if (e && counts[e.s] != null) counts[e.s] += 1;
@@ -3661,6 +3661,12 @@
     fillSelect($('platform'), platformCounts, '全部类型');
     fillSelect($('region'), regionCounts, '全部地区');
     fillGenreOptions();
+  }
+
+  // 数据是否已就绪直接决定「不在 byId」的含义：lite 只有最近一年，旧番要等全库补齐。
+  // 未就绪时把缺失当幽灵会得出「收藏 0 部」「不在当前数据库中」这类错误结论。
+  function inLibrary(id) {
+    return fullReady ? byId.has(id) : true;
   }
 
   function baseList() {
@@ -4738,7 +4744,7 @@
     var list = filteredList();
     // 云端可能带回当前数据里还没有的旧条目，计数与列表保持一致，只算能展示的
     var mineTotal = 0;
-    Object.keys(myMap).forEach(function (id) { if (byId.has(id)) mineTotal += 1; });
+    Object.keys(myMap).forEach(function (id) { if (inLibrary(id)) mineTotal += 1; });
     $('mineCount').textContent = mineTotal;
     $('minebar').hidden = state.tab !== 'mine';
     $('filters').style.display = state.tab === 'mine' ? 'none' : 'flex';
@@ -4848,6 +4854,12 @@
             emptyEl.innerHTML = '<b>还没有加入任何番剧</b>切换到「全部番剧」，点击封面即可加入已看列表' +
               '<br><button class="btn" id="browseAllBtn" type="button">去全部番剧</button>';
           }
+        } else if (!fullReady) {
+          // lite 窗口里旧番不在 DATA 中，渲染不出不等于筛选筛空：
+          // 报「当前筛选下还没有」会让用户以为收藏丢了。
+          emptyEl.innerHTML = fullState === 'failed'
+            ? '<b>全库数据加载失败</b>部分收藏（不在最近一年）暂无法展示 <button class="btn" id="retryFull" type="button">重新加载</button>'
+            : '<b>全库数据正在加载</b>部分收藏（不在最近一年）稍后即可展示';
         } else if (q) {
           // 有收藏但被关键词筛空：给出准确文案并支持一键清除
           emptyEl.innerHTML = '<b>没有找到匹配的番剧</b>换个关键词试试' +
