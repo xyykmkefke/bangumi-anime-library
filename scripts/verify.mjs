@@ -191,6 +191,12 @@ await acquireBrowserLock({ label: 'verify' });
     // 焦点类断言（如「跳转链接把焦点移到列表」）不再随窗口态假红。
     try { await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }); } catch {}
 
+    // 页面已在启动参数里加载过一次，接入前的异常 CDP 不会重放。清空已收集事件并
+    // 主动 reload 一次，让「无 JS 异常」覆盖一个确定的加载窗口（不动启动顺序，
+    // about:blank→navigate 方案在 CI/本机各回归过一次，已放弃）。
+    cdp.events.length = 0;
+    await cdp.send('Page.reload');
+
     // 下载一律收进项目内：导出类用例若漏了 stub，文件也只落 .loop/tmp/verify-dl，
     // 不会再写进用户 Downloads。末尾「真下载」用例会重设同一个目录。
     const earlyDlDir = path.join(ROOT, '.loop', 'tmp', 'verify-dl');

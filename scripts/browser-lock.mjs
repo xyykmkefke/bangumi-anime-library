@@ -22,7 +22,7 @@ function tryListen() {
   });
 }
 
-export async function acquireBrowserLock({ waitMs = 600000, pollMs = 2000, label = '' } = {}) {
+export async function acquireBrowserLock({ waitMs = 600000, pollMs = 2000, label = '', quiet = false } = {}) {
   if (server) return;
   const deadline = Date.now() + waitMs;
   let announced = false;
@@ -30,14 +30,14 @@ export async function acquireBrowserLock({ waitMs = 600000, pollMs = 2000, label
     const s = await tryListen();
     if (s) {
       server = s;
-      if (announced) console.log(`[browser-lock]${label ? ' ' + label : ''} 拿到浏览器锁，继续`);
+      if (announced && !quiet) console.log(`[browser-lock]${label ? ' ' + label : ''} 拿到浏览器锁，继续`);
       return;
     }
     if (Date.now() >= deadline) {
       throw new Error(`[browser-lock] 等待浏览器锁超时（${Math.round(waitMs / 1000)}s）：另一轮验收仍在占用浏览器`);
     }
     if (!announced) {
-      console.log(`[browser-lock]${label ? ' ' + label : ''} 另一轮验收正在用浏览器，排队等待…`);
+      if (!quiet) console.log(`[browser-lock]${label ? ' ' + label : ''} 另一轮验收正在用浏览器，排队等待…`);
       announced = true;
     }
     await new Promise((r) => setTimeout(r, pollMs));

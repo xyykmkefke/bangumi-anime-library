@@ -114,7 +114,7 @@ async function main() {
   if (!browser) throw new Error('未找到 Edge/Chrome');
   // 锁必须先拿：删 profile 与绑端口都是破坏性准备，原顺序下并发/残留实例会
   // 删掉正在运行那一轮的 profile 或直接 EADDRINUSE。profile 也每轮唯一。
-  await acquireBrowserLock({ label: 'perf-baseline' });
+  await acquireBrowserLock({ label: 'perf-baseline', quiet: AS_JSON });
   // 调试端口被残留浏览器占用时，新实例会静默退出、脚本连到旧页面上测量。
   // 先探测再 spawn，把「测了别人的页面」变成明确失败。
   const portBusy = await fetch(`http://127.0.0.1:${CDP_PORT}/json`).then(() => true).catch(() => false);
@@ -319,7 +319,7 @@ async function main() {
     // 探针没跑起来时不能只打一行「跳过」：那会让 5 条交互指标从 metrics 里消失，
   // 剩下 4 项达标就输出「4/4 在预算内」exit 0——交互性能其实没测。
     // 统一 record：取不到的值为 undefined/null，由 record 判为失败。
-    if (probes?.error) console.log(`  [失败] 交互探针未就绪：${probes.error}`);
+    if (probes?.error) console.error(`  [失败] 交互探针未就绪：${probes.error}`);
     record('i-detail', '打开详情弹窗', probes?.openDetail, BUDGET.interaction);
     record('i-search', '输入搜索词', probes?.search, BUDGET.search);
     record('i-clear', '清空搜索', probes?.clearSearch, BUDGET.search);
