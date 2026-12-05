@@ -7266,7 +7266,9 @@
       setSyncStatus(msg + '（自动重试已达上限，可点“立即同步”）', 'err');
       return;
     }
-    var wait = SYNC_RETRY_DELAYS[syncRetryCount];
+    // 限流时 GitHub 会给出 Retry-After：按它等，比固定 10s 更尊重对方配额
+    var hinted = err && Number(err.retryAfter) > 0 ? Number(err.retryAfter) * 1000 : 0;
+    var wait = hinted ? Math.min(hinted, 300000) : SYNC_RETRY_DELAYS[syncRetryCount];
     syncRetryCount += 1;
     if (syncRetryTimer) clearTimeout(syncRetryTimer);
     syncRetryTimer = setTimeout(function () {
@@ -7355,12 +7357,18 @@
   // 统一给外部请求加超时，避免网络卡住时同步一直停留在「同步中」
   function fetchWithTimeout(url, opts, ms) {
     var options = opts || {};
+    var controller = null;
     try {
       if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
         options.signal = AbortSignal.timeout(ms);
+      } else if (typeof AbortController !== 'undefined') {
+        controller = new AbortController();
+        options.signal = controller.signal;
       }
-    } catch (e) { /* 不支持时退回普通 fetch */ }
-    return fetch(url, options);
+    } catch (e) { /* 两种都不支持才退回无超时 fetch */ }
+    if (!controller) return fetch(url, options);
+    var timer = setTimeout(function () { try { controller.abort(); } catch (e) {} }, ms);
+    return fetch(url, options).finally(function () { clearTimeout(timer); });
   }
 
   // 远端快照标记：上次拉取时的 ETag 与 updated_at，PATCH 前用它判断远端是否被别的设备改过
@@ -7380,20 +7388,42 @@
       opts.body = JSON.stringify(body);
     }
     return fetchWithTimeout('https://api.github.com' + path, opts, 20000).then(function (res) {
-      if (res.status === 401) throw new Error('Token 无效或已过期');
-      if (res.status === 403) throw new Error('权限不足，Token 需包含 gist 权限');
-      if (res.status === 404) {
-        var miss = new Error('未找到该 Gist');
-        miss.code = 404;
-        throw miss;
+      // 非 2xx 先把 GitHub 的 message 与限流头读出来：403 既可能是 scope 不足，
+      // 也可能是限流（GitHub 对 REST 限流返回 403 + X-RateLimit-Remaining: 0），
+      // 二者的处置完全相反（改令牌 vs 等一会儿再试），不能一律判成权限错误。
+      if (!res.ok) {
+        return res.json().catch(function () { return {}; }).then(function (info) {
+          var message = (info && info.message) || '';
+          var retryAfter = Number(res.headers && res.headers.get ? res.headers.get('retry-after') : 0) || 0;
+          var remaining = res.headers && res.headers.get ? res.headers.get('x-ratelimit-remaining') : null;
+          if (res.status === 401) throw new Error('Token 无效或已过期');
+          if (res.status === 403 || res.status === 429) {
+            var limited = res.status === 429 || remaining === '0' || retryAfter > 0
+              || /rate limit/i.test(message);
+            if (limited) {
+              var rl = new Error('GitHub 接口限流'
+                + (retryAfter ? '（建议 ' + retryAfter + ' 秒后重试）' : '')
+                + (message ? '：' + message : ''));
+              rl.code = 429;
+              rl.retryAfter = retryAfter;
+              throw rl;
+            }
+            throw new Error('权限不足，Token 需包含 gist 权限' + (message ? '：' + message : ''));
+          }
+          if (res.status === 404) {
+            var miss = new Error('未找到该 Gist');
+            miss.code = 404;
+            throw miss;
+          }
+          if (res.status === 412) {
+            // If-Match 未命中：远端内容已变化
+            var stale = new Error('远端已被其他设备更新');
+            stale.code = 412;
+            throw stale;
+          }
+          throw new Error('GitHub 返回 ' + res.status + (message ? '：' + message : ''));
+        });
       }
-      if (res.status === 412) {
-        // If-Match 未命中：远端内容已变化
-        var stale = new Error('远端已被其他设备更新');
-        stale.code = 412;
-        throw stale;
-      }
-      if (!res.ok) throw new Error('GitHub 返回 ' + res.status);
       return res.json().then(function (data) {
         // 记下 ETag 供条件写入使用；用不可枚举属性，避免被 JSON.stringify 带进请求体
         try {
