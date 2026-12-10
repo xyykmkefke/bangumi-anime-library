@@ -1,7 +1,8 @@
 // 从 Bangumi 镜像 API 抓取历年番剧数据，按季度分文件缓存后合并为 data/anime-data.js
-// 用法：node scripts/fetch-bangumi.mjs [--refresh] [--dry-run]
+// 用法：node scripts/fetch-bangumi.mjs [--refresh] [--dry-run] [--allow-shrink]
 // 已抓取的季度会自动跳过，可重复运行增量补齐。
 // --dry-run：只做源预检、缓存统计与快照年龄报告，不写任何数据文件。
+// --allow-shrink：本次合并条数不足现有 90% 时仍允许写盘（默认拒写）。
 
 import { mkdir, writeFile, readFile, access, rename } from 'node:fs/promises';
 import path from 'node:path';
@@ -16,7 +17,7 @@ import { genreIdsFromNames, rawTagNames } from './genres.mjs';
 // 注意：api.bgm.tv 官方接口协议/限流不同，不能直接用；切换前先确认返回结构兼容。
 
 // 参数校验先于一切：拼错的开关不能被当成「没传」（见 scripts/args.mjs）
-assertFlags({ flags: ['--refresh', '--dry-run'] });
+assertFlags({ flags: ['--refresh', '--dry-run', '--allow-shrink'] });
 const BASE = (process.env.BGM_API_BASE || 'https://bgmapi.anibt.net').replace(/\/+$/, '');
 const START_YEAR = 1990;
 // 下次季度刷新可用 END_YEAR=2027 覆盖，无需改代码
@@ -28,6 +29,8 @@ const USER_AGENT = 'yuc-anime-list/1.0';
 const REFRESH = process.argv.includes('--refresh');
 // --dry-run：只预检与统计，不写数据文件
 const DRY = process.argv.includes('--dry-run');
+// --allow-shrink：显式接受缩水（本次合并条数不足现有 90%）时仍写盘
+const ALLOW_SHRINK = process.argv.includes('--allow-shrink');
 
 const rootDir = path.resolve(import.meta.dirname, '..');
 const buildDir = path.join(rootDir, 'data', 'build');
@@ -82,6 +85,30 @@ async function readCache(file) {
   } catch {
     return null;
   }
+}
+
+// 现有快照的条目数以 ANIME_META.count 为基线。文件不存在视为首次生成（0）；
+// 文件在却读不出 count 时不能当成 0——那会让缩水保护失效、一次残缺抓取直接覆盖主库。
+async function readExistingCount() {
+  if (!(await exists(outFile))) return 0;
+  let count = null;
+  try {
+    const src = await readFile(outFile, 'utf8');
+    const m = src.match(/window\.ANIME_META\s*=\s*(\{[\s\S]*?\});/);
+    count = Number(m ? JSON.parse(m[1]).count : NaN);
+  } catch {
+    count = null;
+  }
+  if (!Number.isInteger(count) || count < 0) {
+    throw new Error('现有 data/anime-data.js 的 ANIME_META.count 不可读，已中止写入；请先修复现有快照再重跑');
+  }
+  return count;
+}
+
+// 缩水判定（纯函数，不碰 IO）：本次合并条数低于现有条数的 90% 即视为异常。
+// 恰好 90%（如 1000→900）放行，899 拒写。
+function isShrink(nextCount, prevCount) {
+  return Number.isFinite(prevCount) && prevCount > 0 && nextCount < prevCount * 0.9;
 }
 
 async function requestPage(start, end, offset) {
@@ -388,6 +415,22 @@ async function main() {
       `有 ${emptyQuarters.length} 个季度既抓取失败也无缓存：${emptyQuarters.slice(0, 8).join(', ')}` +
       `${emptyQuarters.length > 8 ? ' …' : ''}\n已中止写入，现有快照保持不变。请恢复网络后重跑。`,
     );
+  }
+
+  // 缩水保护：季度抓取不完整、镜像分页截断都会让合并结果变小，而写完即覆盖主库，
+  // check-data 只验单条合法性、看不出总量骤降。写盘前拿现有 ANIME_META.count 做基线：
+  // 本次不足现有 90% 默认拒写（退出码非 0），确认要接受（如刻意清理）时加 --allow-shrink 放行。
+  const prevCount = await readExistingCount();
+  if (isShrink(all.length, prevCount)) {
+    const drop = ((prevCount - all.length) / prevCount * 100).toFixed(1);
+    if (!ALLOW_SHRINK) {
+      console.error(`[缩水保护] 本次合并 ${all.length} 部，现有 ${prevCount} 部，减少 ${drop}%（阈值 10%）。`);
+      console.error('已拒绝写入 data/anime-data.js，现有快照保持不变。');
+      console.error('若确认这是预期结果，请加 --allow-shrink 重跑。');
+      process.exitCode = 1;
+      return;
+    }
+    console.warn(`[缩水保护] 已放行 ${prevCount} → ${all.length}（-${drop}%），因为指定了 --allow-shrink`);
   }
 
   all.sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : 0));

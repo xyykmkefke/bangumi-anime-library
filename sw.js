@@ -100,7 +100,9 @@ self.addEventListener('fetch', function (e) {
   var url = new URL(req.url);
 
   // 全库数据走 jsDelivr：标签 URL 不可变，命中即用；首次未命中才下载并缓存
-  if (url.hostname.indexOf('jsdelivr.net') >= 0) {
+  // 主机名必须精确匹配：indexOf('jsdelivr.net') 会命中 notjsdelivr.net、jsdelivr.net.evil.tld，
+  // 而该分支在任何同源校验之前、且会无条件写缓存，属潜在的缓存投毒面。
+  if (url.hostname === 'cdn.jsdelivr.net' || url.hostname.endsWith('.jsdelivr.net')) {
     var immutable = /@v\d/.test(url.pathname);
     e.respondWith(
       caches.match(req).then(function (hit) {
