@@ -4157,10 +4157,17 @@
       });
     }
 
-    // 搜索结果按相关度优先，同档再按评分/热度，避免长名条目被淹没
+    // 搜索结果按相关度优先，同档再按评分/热度，避免长名条目被淹没。
+    // searchRank 内含多次字符串扫描与 Map 查找，直接放进比较器会被调用 O(n log n) 次；
+    // 先为每条结果预计算一次相关度，比较器只读预计算值（10438 条时约 25 万次 → 1 万余次）。
     if (q) {
-      return list.slice().sort(function (a, b) {
-        return searchRank(a, q, tokens) - searchRank(b, q, tokens) ||
+      var ranked = list.slice();
+      var rankOf = new Map();
+      for (var ri = 0; ri < ranked.length; ri += 1) {
+        rankOf.set(ranked[ri], searchRank(ranked[ri], q, tokens));
+      }
+      return ranked.sort(function (a, b) {
+        return rankOf.get(a) - rankOf.get(b) ||
           (b.s || 0) - (a.s || 0) ||
           (b.h || 0) - (a.h || 0);
       });
