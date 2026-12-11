@@ -2436,8 +2436,9 @@
       ? '<span class="row-tools">' +
           (selecting ? '<button class="selbox" type="button" data-act="select" aria-label="选择《' +
             escapeHtml(titleText) + '》" aria-pressed="' + !!selected + '">✓</button>' : '') +
-          '<button class="ctool' + (entry ? ' on' : '') + '" type="button" data-act="toggle">' +
-            (entry ? '移出' : '＋ 加入') + '</button>' +
+          // 只有「我的番剧」传 tools，而那里的每一行都来自 myMap（mineGroupsHtml 先按 entry 过滤），
+          // 所以行内按钮恒为「移出」——原来的「＋ 加入」分支不可达，已删。
+          '<button class="ctool on" type="button" data-act="toggle">移出</button>' +
           prog +
         '</span>'
       : '';
