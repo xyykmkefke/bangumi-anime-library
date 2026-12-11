@@ -1,4 +1,4 @@
-// 文字可见度审计：无头浏览器渲染页面，遍历明暗两套主题 × 12 种 UI 状态下
+// 文字可见度审计：无头浏览器渲染页面，遍历纸色单主题 × 12 种 UI 状态下
 // 所有可见文字，取计算后的前景色与实际生效背景色（含透明度合成、渐变近似、
 // 图片底纹的最坏情况），按 WCAG AA（正文 4.5 / 大字 3.0）计算对比度。
 // 用法：node scripts/contrast-audit.mjs [--check]
@@ -250,6 +250,13 @@ const AUDIT_FN = `(() => {
   for (const el of all) {
     if (!isVisible(el)) continue;
     const style = getComputedStyle(el);
+    // 文字本身不可见（color 的 alpha 为 0）时不算「可读文本」：
+    // 例如未选中的勾选框里藏起来的 ✓、用文字占位的纯图形标记。
+    const ownColor = parseColor(style.color);
+    if (ownColor && ownColor[3] === 0) continue;
+    // WCAG 1.4.3 豁免「未激活的界面组件」：禁用态控件不参与对比度审计。
+    if (el.matches && el.matches(':disabled')) continue;
+    if (el.closest && el.closest('fieldset[disabled]')) continue;
     let hasOwnText = false;
     for (const n of el.childNodes) {
       if (n.nodeType === 3 && n.textContent.trim()) { hasOwnText = true; break; }
@@ -276,19 +283,70 @@ const AUDIT_FN = `(() => {
   return { total, unique: out.length, items: out };
 })()`;
 
+// 状态清单按「番组表 / 纸色」改版后的信息架构重写：
+// 三个一级入口（.navitem[data-tab]）、条目行 .row、右侧节目单 #program、
+// 报头工具栏 #toolbar [data-tool]。每个 setup 都显式校验入口存在，
+// 缺元素直接抛错——静默 no-op 会让审计退化成「背景页假通过」。
 const STATES = [
-  { name: '首页网格', setup: "(function(){document.querySelectorAll('.tab')[0].click();var v=document.getElementById('viewSelect');v.value='grid';v.dispatchEvent(new Event('change',{bubbles:true}));})()" },
-  { name: '列表视图', setup: "(function(){var v=document.getElementById('viewSelect');v.value='list';v.dispatchEvent(new Event('change',{bubbles:true}));})()" },
-  { name: '本季日历', setup: "(function(){var v=document.getElementById('viewSelect');v.value='calendar';v.dispatchEvent(new Event('change',{bubbles:true}));})()" },
-  { name: '我的番剧网格', setup: "(function(){document.querySelectorAll('.tab')[1].click();var v=document.getElementById('viewSelect');v.value='grid';v.dispatchEvent(new Event('change',{bubbles:true}));})()" },
-  { name: '看板视图', setup: "(function(){document.querySelectorAll('.tab')[1].click();var v=document.getElementById('viewSelect');v.value='board';v.dispatchEvent(new Event('change',{bubbles:true}));})()" },
-  { name: '详情弹窗', setup: "document.querySelector('.card-link').click()", cleanup: "(function(){document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));location.hash='';})()" },
-  { name: '设置弹窗', setup: "(function(){document.getElementById('moreBtn').click();var it=document.querySelector('[data-more=\"settings\"]');if(!it)throw new Error('settings entry missing');it.click();if(document.getElementById('settingsModal').hidden)throw new Error('settings modal not open');})()", cleanup: "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))" },
-  { name: '帮助弹窗', setup: "document.getElementById('helpBtn').click()", cleanup: "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))" },
-  { name: '云同步弹窗', setup: "document.getElementById('syncBtn').click()", cleanup: "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))" },
-  { name: '命令面板', setup: "document.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true}))", cleanup: "document.getElementById('paletteInput').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))" },
-  { name: '卡片菜单', setup: "document.querySelector('.card [data-act=\"menu\"]').click()", cleanup: "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))" },
-  { name: '离线提示与Toast', setup: "(function(){document.getElementById('offlineBar').hidden=false;var t=document.getElementById('toast');t.textContent='离线状态提示文本';t.classList.add('show');})()", cleanup: "(function(){document.getElementById('offlineBar').hidden=true;var t=document.getElementById('toast');t.classList.remove('show');})()" },
+  {
+    name: '本季番组表',
+    setup: "(function(){var t=document.querySelector('.navitem[data-tab=\"season\"]');if(!t)throw new Error('season 入口缺失');t.click();})()",
+  },
+  {
+    name: '全库检索',
+    setup: "(function(){var t=document.querySelector('.navitem[data-tab=\"all\"]');if(!t)throw new Error('all 入口缺失');t.click();})()",
+  },
+  {
+    name: '全库检索 + 生效筛选',
+    setup: "(function(){var b=document.getElementById('unseenBtn');if(!b)throw new Error('unseenBtn 缺失');b.click();if(b.getAttribute('aria-pressed')!=='true')throw new Error('筛选未生效');})()",
+    cleanup: "(function(){var b=document.getElementById('unseenBtn');if(b&&b.getAttribute('aria-pressed')==='true')b.click();})()",
+  },
+  {
+    name: '节目单',
+    setup: "(function(){var l=document.querySelector('#grid .row .row-link');if(!l)throw new Error('条目行缺失');l.click();})()",
+    cleanup: "(function(){var c=document.getElementById('modalClose');if(c&&!document.getElementById('program').hidden)c.click();})()",
+  },
+  {
+    name: '节目单 + 状态选项',
+    setup: "(function(){var l=document.querySelector('#grid .row .row-link');if(!l)throw new Error('条目行缺失');l.click();var t=document.getElementById('detailToggle');if(!t)throw new Error('detailToggle 缺失');t.click();if(document.getElementById('statusOpts').hidden)throw new Error('状态选项未展开');})()",
+    cleanup: "(function(){var c=document.getElementById('modalClose');if(c&&!document.getElementById('program').hidden)c.click();})()",
+  },
+  {
+    name: '我的番剧',
+    setup: "(function(){var t=document.querySelector('.navitem[data-tab=\"mine\"]');if(!t)throw new Error('mine 入口缺失');t.click();})()",
+  },
+  {
+    name: '我的番剧 + 批量选择',
+    setup: "(function(){var b=document.getElementById('bulkBtn');if(!b)throw new Error('bulkBtn 缺失');b.click();var s=document.querySelector('#grid .row .selbox');if(!s)throw new Error('勾选框缺失');s.click();if(document.getElementById('bulkBar').hidden)throw new Error('批量栏未出现');})()",
+    cleanup: "(function(){var c=document.querySelector('[data-bulk=\"cancel\"]');if(c)c.click();})()",
+  },
+  {
+    name: '设置浮层',
+    setup: "(function(){var t=document.querySelector('#toolbar [data-tool=\"settings\"]');if(!t)throw new Error('settings 入口缺失');t.click();var m=document.getElementById('settingsModal');if(m.hidden)throw new Error('设置浮层未打开');var lg=document.querySelector('#fontSeg [data-font=\"lg\"]');if(!lg)throw new Error('字号分段缺失');lg.click();})()",
+    cleanup: "(function(){var c=document.getElementById('settingsClose');if(c)c.click();})()",
+  },
+  {
+    name: '云同步浮层',
+    setup: "(function(){var t=document.querySelector('#toolbar [data-tool=\"sync\"]');if(!t)throw new Error('sync 入口缺失');t.click();var m=document.getElementById('syncModal');if(m.hidden)throw new Error('同步浮层未打开');})()",
+    cleanup: "(function(){var c=document.getElementById('syncMask');if(c)c.click();})()",
+  },
+  {
+    name: '帮助浮层',
+    setup: "(function(){var t=document.getElementById('helpBtn');if(!t)throw new Error('helpBtn 缺失');t.click();if(document.getElementById('help').hidden)throw new Error('帮助浮层未打开');})()",
+    cleanup: "(function(){var c=document.getElementById('helpClose');if(c)c.click();})()",
+  },
+  {
+    name: '离线提示 + Toast + 存储警告',
+    setup: "(function(){document.getElementById('offlineBar').hidden=false;document.getElementById('storageWarn').hidden=false;var t=document.getElementById('toast');t.textContent='已加入我的番剧：离线状态提示文本';t.classList.add('show');})()",
+    cleanup: "(function(){document.getElementById('offlineBar').hidden=true;document.getElementById('storageWarn').hidden=true;var t=document.getElementById('toast');t.classList.remove('show');})()",
+  },
+  {
+    name: '我的番剧空态',
+    // 「清空」按钮会弹原生 confirm()，CDP 的 evaluate 会被对话框卡到超时；
+    // 这里临时把 confirm 打桩为「确定」，仍然走应用真实的清空路径。
+    // （不用 storage 事件：应用对清单是按时间戳合并，空盘不会删掉内存里的条目。）
+    setup: "(async function(){var t=document.querySelector('.navitem[data-tab=\"mine\"]');if(!t)throw new Error('mine 入口缺失');t.click();var c=document.getElementById('clearBtn');if(!c)throw new Error('clearBtn 缺失');var orig=window.confirm;window.confirm=function(){return true;};try{c.click();}finally{window.confirm=orig;}for(var i=0;i<30;i+=1){if(!document.getElementById('empty').hidden)return true;await new Promise(function(r){setTimeout(r,100)});}throw new Error('空态未出现');})()",
+  },
 ];
 
 async function main() {
@@ -303,7 +361,7 @@ async function main() {
   let child = null;
   let ws = null;
   let auditFailed = false;
-  const report = { dark: {}, light: {} };
+  const report = { paper: {} };
 
   try {
     child = spawn(
@@ -332,11 +390,13 @@ async function main() {
     await cdp.send('Runtime.enable');
     await cdp.send('Page.enable');
 
-    // 等待渲染与全库补齐
+    // 等待渲染与全库补齐。判据按改版后的结构：番组表 / 全库检索的条目行是 .row
+    // （旧版是 .card，改版后已不存在——用旧判据会永远等不到「就绪」）。
+    // 全库数据要等 CDN 主源 → 备用源 → 同源兜底，CDN 不可达时可能超过 20s，这里给 60s。
     let firstReady = false;
-    for (let i = 0; i < 80; i += 1) {
+    for (let i = 0; i < 240; i += 1) {
       try {
-        if (await cdp.evaluate('document.querySelectorAll(".card").length > 0 && window.__FULL_DATA_READY === true')) {
+        if (await cdp.evaluate("document.querySelectorAll('#schedule .row, #grid .row').length > 0 && window.__FULL_DATA_READY === true")) {
           firstReady = true;
           break;
         }
@@ -344,23 +404,26 @@ async function main() {
       await sleep(250);
     }
     // 页面没就绪时继续审计只会得到空 DOM 的"全绿"，必须当作硬失败
-    if (!firstReady) throw new Error('页面未就绪（20s 内 __FULL_DATA_READY 未置位），审计结果不可信');
+    if (!firstReady) throw new Error('页面未就绪（60s 内条目行或 __FULL_DATA_READY 未就位），审计结果不可信');
 
-    // 预置 3 种追番状态（doing/done/drop），让看板与状态徽章参与审计。
+    // 预置 4 种追番状态各 2 条，让「我的番剧」的四个分组、状态标记与进度控件都参与审计。
     // 两个细节都写对才生效：① 每次要取**不同**条目（原先 find 恒返回首条，
     // pick 只剩 1 个键，最终状态是 drop）；② 存储字段名必须是 s/t/ep/u
     // （index.html normalizeEntry 只认这四个，写 status/addedAt 会被折成 done）。
     await cdp.evaluate(`(function(){
       var cand = (window.ANIME_DATA || []).filter(function(x){ return (Number(x.e) || 0) > 1; });
       var pick = {};
-      ['doing','done','drop'].forEach(function(s, i){
-        var it = cand[i];
-        if (it) pick[String(it.i)] = { s: s, ep: 1, t: Date.now(), u: Date.now() };
+      ['want','doing','done','drop'].forEach(function(s, k){
+        for (var j = 0; j < 2; j += 1) {
+          var it = cand[k * 2 + j];
+          if (it) pick[String(it.i)] = { s: s, ep: 1 + j, t: Date.now() - (k * 2 + j) * 864e5, u: Date.now() };
+        }
       });
       localStorage.setItem('yuc_my_anime_v1', JSON.stringify(pick));
+      localStorage.removeItem('yuc_deleted_v1');
     })()`);
     await cdp.send('Page.reload');
-    for (let i = 0; i < 80; i += 1) {
+    for (let i = 0; i < 240; i += 1) {
       try {
         if (await cdp.evaluate('window.__FULL_DATA_READY === true')) break;
       } catch {}
@@ -369,7 +432,7 @@ async function main() {
     await sleep(300);
 
     let failedStates = 0;
-    async function runStates(theme) {
+    async function runStates() {
       const allItems = [];
       let totalText = 0;
       for (const st of STATES) {
@@ -381,15 +444,6 @@ async function main() {
           continue;
         }
         await sleep(450);
-        // 状态脚本会触发 render 并按 hash/偏好重设 data-theme；审计前强制回到目标主题
-        await cdp.evaluate(`document.documentElement.setAttribute('data-theme', '${theme}')`);
-        await sleep(80);
-        const applied = await cdp.evaluate("document.documentElement.getAttribute('data-theme')");
-        if (applied !== theme) {
-          failedStates += 1;
-          console.log(`  [失败] ${st.name}：主题未切到 ${theme}（实际 ${applied}）`);
-          continue;
-        }
         let res = null;
         try {
           res = await cdp.evaluate(AUDIT_FN);
@@ -421,41 +475,35 @@ async function main() {
         seen.add(key);
         uniq.push(it);
       }
-      // 覆盖量下限：正常页面两套主题都在 1000+ 文本实例，骤降说明渲染或审计逻辑坏了
-      if (totalText < 500) {
+      // 覆盖量下限：改版后单主题、12 个状态，正常在数百处文本实例；
+      // 骤降说明渲染或审计逻辑坏了（实测基线见 .loop/contrast-report.md）
+      if (totalText < 300) {
         failedStates += 1;
-        console.log(`  [失败] ${theme} 主题仅覆盖 ${totalText} 处文本，低于下限 500，结论不可信`);
+        console.log(`  [失败] 仅覆盖 ${totalText} 处文本，低于下限 300，结论不可信`);
       }
-      report[theme] = { totalText, issues: uniq };
+      report.paper = { totalText, issues: uniq };
     }
 
-    console.log('== 暗色主题 ==');
-    // 关闭过渡/动画，避免切换主题后采到中间色
+    console.log('== 纸色主题 ==');
+    // 关闭过渡/动画，避免采到中间色
     await cdp.evaluate(`(() => {
       const s = document.createElement('style');
       s.id = '__contrast_static';
       s.textContent = '*,*::before,*::after{transition:none!important;animation:none!important}';
       document.head.appendChild(s);
     })()`);
-    await runStates('dark');
-
-    // 切亮色主题（直接改属性，CSS 以 html[data-theme] 为键）
-    await cdp.evaluate("document.documentElement.setAttribute('data-theme','light')");
-    await sleep(150);
-    console.log('== 亮色主题 ==');
-    await runStates('light');
-    await cdp.evaluate("document.documentElement.setAttribute('data-theme','dark')");
+    await runStates();
 
     // ---- 输出报告 ----
     const fmt = (r) => r.toFixed(2);
     const lines = [];
     let worstCount = 0;
-    for (const theme of ['dark', 'light']) {
-      const issues = report[theme].issues.filter((x) => x.r < x.thr);
-      const pass = report[theme].issues.length - issues.length;
-      console.log(`\n[${theme === 'dark' ? '暗色' : '亮色'}] 覆盖文字实例 ${report[theme].totalText}，去重组合 ${report[theme].issues.length}：通过 ${pass}，不达标 ${issues.length}`);
+    {
+      const issues = report.paper.issues.filter((x) => x.r < x.thr);
+      const pass = report.paper.issues.length - issues.length;
+      console.log(`\n[纸色] 覆盖文字实例 ${report.paper.totalText}，去重组合 ${report.paper.issues.length}：通过 ${pass}，不达标 ${issues.length}`);
       issues.sort((a, b) => a.r - b.r);
-      lines.push(`\n## ${theme === 'dark' ? '暗色' : '亮色'}主题（不达标 ${issues.length} / 组合 ${report[theme].issues.length}）`);
+      lines.push(`\n## 纸色主题（不达标 ${issues.length} / 组合 ${report.paper.issues.length}）`);
       for (const it of issues) {
         worstCount += 1;
         const line = `- [${fmt(it.r)} < ${it.thr}] ${it.state}｜${it.d}｜"${it.t}"｜前景 ${it.fg} / 背景 ${it.bg}${it.img ? '（图片底纹，按最坏情况）' : ''}`;
@@ -463,7 +511,7 @@ async function main() {
         console.log(line);
       }
       // 边缘可读（3.0~阈值）单独列出供参考
-      const borderline = report[theme].issues.filter((x) => x.r >= x.thr && x.r < x.thr + 1);
+      const borderline = report.paper.issues.filter((x) => x.r >= x.thr && x.r < x.thr + 1);
       if (borderline.length) {
         lines.push(`\n### 边缘可读（达标但余量 < 1.0）`);
         for (const it of borderline) lines.push(`- [${fmt(it.r)}] ${it.state}｜${it.d}｜"${it.t}"｜前景 ${it.fg} / 背景 ${it.bg}`);
@@ -471,7 +519,7 @@ async function main() {
     }
 
     await mkdir(path.join(ROOT, '.loop'), { recursive: true });
-    const header = `# 文字可见度审计报告\n\n生成时间：${new Date().toLocaleString('zh-CN')}\n标准：WCAG AA（正文 ≥ 4.5，大字 ≥ 3.0；大字 = ≥24px 或 ≥18.66px 且粗体）\n范围：明暗两套主题 × ${STATES.length} 种 UI 状态；图片底纹上的文字按最坏情况（芯片下垫纯黑/纯白）取最小值。\n局限：伪元素 content 文本未覆盖；图片实际像素不可预知，图片底纹结论为最坏情况。\n`;
+    const header = `# 文字可见度审计报告\n\n生成时间：${new Date().toLocaleString('zh-CN')}\n标准：WCAG AA（正文 ≥ 4.5，大字 ≥ 3.0；大字 = ≥24px 或 ≥18.66px 且粗体）\n范围：纸色单主题 × ${STATES.length} 种 UI 状态；图片底纹上的文字按最坏情况（芯片下垫纯黑/纯白）取最小值。\n局限：伪元素 content 文本未覆盖；图片实际像素不可预知，图片底纹结论为最坏情况。\n`;
     await writeFile(path.join(ROOT, '.loop', 'contrast-report.md'), header + lines.join('\n') + '\n', 'utf8');
     console.log(`\n报告已写入 .loop/contrast-report.md；不达标组合 ${worstCount} 个。`);
     if (CHECK) {
