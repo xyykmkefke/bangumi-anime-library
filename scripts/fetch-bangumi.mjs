@@ -1,8 +1,9 @@
 // 从 Bangumi 镜像 API 抓取历年番剧数据，按季度分文件缓存后合并为 data/anime-data.js
-// 用法：node scripts/fetch-bangumi.mjs [--refresh] [--dry-run] [--allow-shrink]
+// 用法：node scripts/fetch-bangumi.mjs [--refresh] [--dry-run] [--allow-shrink] [--keep-existing]
 // 已抓取的季度会自动跳过，可重复运行增量补齐。
 // --dry-run：只做源预检、缓存统计与快照年龄报告，不写任何数据文件。
 // --allow-shrink：本次合并条数不足现有 90% 时仍允许写盘（默认拒写）。
+// --keep-existing：条目集合与其余字段沿用现有快照，只从季度缓存补放送星期（w）。
 
 import { mkdir, writeFile, readFile, access, rename } from 'node:fs/promises';
 import path from 'node:path';
@@ -17,7 +18,7 @@ import { genreIdsFromNames, rawTagNames } from './genres.mjs';
 // 注意：api.bgm.tv 官方接口协议/限流不同，不能直接用；切换前先确认返回结构兼容。
 
 // 参数校验先于一切：拼错的开关不能被当成「没传」（见 scripts/args.mjs）
-assertFlags({ flags: ['--refresh', '--dry-run', '--allow-shrink'] });
+assertFlags({ flags: ['--refresh', '--dry-run', '--allow-shrink', '--keep-existing'] });
 const BASE = (process.env.BGM_API_BASE || 'https://bgmapi.anibt.net').replace(/\/+$/, '');
 const START_YEAR = 1990;
 // 下次季度刷新可用 END_YEAR=2027 覆盖，无需改代码
@@ -31,6 +32,8 @@ const REFRESH = process.argv.includes('--refresh');
 const DRY = process.argv.includes('--dry-run');
 // --allow-shrink：显式接受缩水（本次合并条数不足现有 90%）时仍写盘
 const ALLOW_SHRINK = process.argv.includes('--allow-shrink');
+// --keep-existing：只给现有快照补字段，不改变条目集合（见 keepExisting）
+const KEEP_EXISTING = process.argv.includes('--keep-existing');
 
 const rootDir = path.resolve(import.meta.dirname, '..');
 const buildDir = path.join(rootDir, 'data', 'build');
@@ -199,6 +202,37 @@ function aliasList(item) {
   return out.slice(0, ALIAS_MAX);
 }
 
+// 放送星期 → 1..7（周一=1 … 周日=7），0 表示「星期未定」。
+// 镜像 infobox 的键固定为「放送星期」，值实测是 "星期六" 这类整串（2026-12-11 抽样 120 条：
+// 命中 71 条，键名全一致、值全是字符串、没有第二种形态）。但这个字段没有受控词表——
+// 探针另见过 "每天"、以及一格里挤着多个星期的写法——所以只认「能唯一映射到七栏」的写法，
+// 其余一律按「未定」处理并计数告警。绝不用首播日期反推冒充：date 与放送星期有 2/116 不一致。
+const WEEKDAY_CHAR = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7 };
+const WEEKDAY_RE = /(?:星期|周|週)([一二三四五六日])/g;
+const oddWeekdays = { count: 0, samples: new Set() };
+
+function airWeekday(item) {
+  const boxes = Array.isArray(item.infobox) ? item.infobox : [];
+  const found = new Set();
+  let raw = '';
+  for (const box of boxes) {
+    if (!box || String(box.key || '').trim() !== '放送星期') continue;
+    const val = box.value;
+    const parts = Array.isArray(val) ? val : [val];
+    for (const one of parts) {
+      const text = String((one && typeof one === 'object' ? one.v : one) ?? '').trim();
+      if (!text) continue;
+      raw = text;
+      for (const m of text.matchAll(WEEKDAY_RE)) found.add(WEEKDAY_CHAR[m[1]]);
+    }
+  }
+  if (!raw) return 0;
+  if (found.size === 1) return found.values().next().value;
+  oddWeekdays.count += 1;
+  if (oddWeekdays.samples.size < 8) oddWeekdays.samples.add(raw);
+  return 0;
+}
+
 function slim(item) {
   // 没有可用 id 的条目不能进快照：下游去重靠 item.i，undefined 会把第一条之后
   // 同批所有条目都当成重复丢掉，且没有任何告警。
@@ -216,6 +250,7 @@ function slim(item) {
     n: item.name || '',
     cn: item.name_cn || '',
     d: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '',
+    w: airWeekday(item),
     p: item.platform || '',
     e: Number.isInteger(eps) && eps >= 0 ? eps : 0,
     s: Number.isFinite(score) && score >= 0 && score <= 10 ? score : 0,
@@ -309,6 +344,70 @@ async function probeSource(quarters) {
   console.error('  2. 或去掉 --refresh，用现有季度缓存离线重建');
   console.error('  3. 注意：api.bgm.tv 官方接口协议不同，不可直接作为备用源');
   throw new Error('抓取源不可达且季度缓存不完整');
+}
+
+// --keep-existing 用：把现有快照的 META 与条目读回来（只读，读不出来就明说，不能猜）
+async function readExistingSnapshot() {
+  if (!(await exists(outFile))) {
+    throw new Error('--keep-existing 需要现有 data/anime-data.js，但文件不存在');
+  }
+  const src = await readFile(outFile, 'utf8');
+  const metaMatch = src.match(/window\.ANIME_META\s*=\s*(\{[\s\S]*?\});/);
+  const start = src.indexOf('window.ANIME_DATA');
+  const open = src.indexOf('[', start);
+  const close = src.lastIndexOf(']');
+  if (!metaMatch || start < 0 || open < 0 || close < 0) {
+    throw new Error('--keep-existing 无法解析现有 data/anime-data.js，已中止');
+  }
+  let data;
+  try {
+    data = JSON.parse(src.slice(open, close + 1));
+  } catch (err) {
+    throw new Error(`--keep-existing 读现有条目失败：${err.message}`);
+  }
+  if (!Array.isArray(data)) throw new Error('--keep-existing 读到的条目不是数组');
+  return { meta: JSON.parse(metaMatch[1]), data };
+}
+
+// --keep-existing：条目集合与其余字段全部沿用现有快照，只从本轮季度缓存补放送星期（w）。
+// 为什么需要它：镜像现在每季给出的条目数是旧快照的两倍（2026-12-11 实测：1990-01 旧 15 /
+// 新 45，2016-10 旧 138 / 新 258），全量重抓会让条目数与体积一起翻倍——那是独立议题，
+// 不该混在「补一个字段」里。META 原样保留：条目数据本身没有变新，只有派生字段是新的。
+async function keepExisting(all, fetched) {
+  const { meta, data } = await readExistingSnapshot();
+  const crawledIds = new Set();
+  const weekdayById = new Map();
+  for (const item of all) {
+    crawledIds.add(item.i);
+    if (item.w) weekdayById.set(item.i, item.w);
+  }
+
+  let patched = 0;
+  let cleared = 0;
+  let absent = 0;
+  const kept = data.map((x) => {
+    const id = Number(x.i);
+    if (!crawledIds.has(id)) absent += 1;
+    const w = weekdayById.get(id);
+    if (w) {
+      if (x.w === w) return x;
+      patched += 1;
+      return { ...x, w };
+    }
+    if (x.w == null) return x;
+    cleared += 1;
+    const rest = { ...x };
+    delete rest.w;
+    return rest;
+  });
+
+  const content = `// 由 scripts/fetch-bangumi.mjs 生成，请勿手动修改\nwindow.ANIME_META = ${JSON.stringify(meta)};\nwindow.ANIME_DATA = ${JSON.stringify(kept)};\n`;
+  await writeAtomic(outFile, content);
+  await buildLite();
+
+  const covered = kept.filter((x) => x.w).length;
+  console.log(`完成（--keep-existing）：沿用现有 ${kept.length} 部；补上放送星期 ${patched} 条，清掉 ${cleared} 条；覆盖 ${covered}/${kept.length}（${(covered / kept.length * 100).toFixed(1)}%）；本轮抓取里未出现的旧条目 ${absent} 条；本次新抓取 ${fetched} 个季度，输出 ${outFile}`);
+  if (!covered) console.warn('季度缓存里没有放送星期字段，多半是旧缓存——加 --refresh 重抓后再跑。');
 }
 
 async function main() {
@@ -405,8 +504,14 @@ async function main() {
       else delete rest.tg;
       // 空别名数组不落盘：约 1/4 条目没有别名，留着只是一堆 [] 占体积
       if (!Array.isArray(rest.al) || !rest.al.length) delete rest.al;
+      // 星期未定（0）同理不落盘：历史季度覆盖率只有 15%–83%，留着全是 0
+      if (!rest.w) delete rest.w;
       all.push(rest);
     }
+  }
+
+  if (oddWeekdays.count) {
+    console.warn(`放送星期非标准值 ${oddWeekdays.count} 条已按「星期未定」处理，示例：${[...oddWeekdays.samples].join(' / ')}`);
   }
 
   // 有季度抓取失败又没有旧缓存时，宁可中止也不要写出缩水快照（check-data 只看单条合法性，看不出总量骤降）
@@ -415,6 +520,11 @@ async function main() {
       `有 ${emptyQuarters.length} 个季度既抓取失败也无缓存：${emptyQuarters.slice(0, 8).join(', ')}` +
       `${emptyQuarters.length > 8 ? ' …' : ''}\n已中止写入，现有快照保持不变。请恢复网络后重跑。`,
     );
+  }
+
+  if (KEEP_EXISTING) {
+    await keepExisting(all, fetched);
+    return;
   }
 
   // 缩水保护：季度抓取不完整、镜像分页截断都会让合并结果变小，而写完即覆盖主库，

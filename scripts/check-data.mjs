@@ -33,11 +33,12 @@ const label = {
   genre: '题材字段异常',
   leak: '缓存字段泄漏',
   alias: '别名字段异常',
+  weekday: '放送星期异常',
   lite: '首屏数据与全库不一致',
   meta: 'META 与数据不一致',
 };
 const issues = {
-  duplicate: [], date: [], score: [], eps: [], title: [], id: [], genre: [], leak: [], alias: [], lite: [], meta: [],
+  duplicate: [], date: [], score: [], eps: [], title: [], id: [], genre: [], leak: [], alias: [], weekday: [], lite: [], meta: [],
 };
 const seen = new Map();
 
@@ -65,6 +66,11 @@ data.forEach((x, idx) => {
       const main = new Set([String(x.n || '').trim(), String(x.cn || '').trim()].filter(Boolean));
       if (x.al.some((a) => main.has(String(a).trim()))) issues.alias.push(`${x.i}:与主名重复`);
     }
+  }
+  // 放送星期：只有 1..7（周一..周日）合法，字段缺失表示「星期未定」。
+  // 非标准值（每天、一格多个星期）在抓取阶段就已被归一成缺失，这里只防手改/旧缓存漏网。
+  if (x.w != null && (!Number.isInteger(x.w) || x.w < 1 || x.w > 7)) {
+    issues.weekday.push(`${x.i}:${JSON.stringify(x.w)}`);
   }
   if (x.tg != null) {
     if (!Array.isArray(x.tg) || !x.tg.length) {
@@ -151,5 +157,10 @@ const dist = GENRES.filter((g) => genreCounts[g.id])
   .map((g) => `${g.label} ${genreCounts[g.id]}`).join(' · ');
 console.log(`题材覆盖：${withGenre}/${data.length}（${(withGenre / data.length * 100).toFixed(1)}%）`);
 console.log(`题材分布：${dist || '无'}`);
+// 放送星期覆盖率随年份衰减（2026 季度 83% → 1990 季度 15%），七栏番组表靠它成立，
+// 所以每次跑都要看一眼，不能只在出问题时才发现整列塌成「星期未定」。
+const weekdayDist = [1, 2, 3, 4, 5, 6, 7].map((d) => data.filter((x) => x.w === d).length);
+const withWeekday = weekdayDist.reduce((n, c) => n + c, 0);
+console.log(`放送星期覆盖：${withWeekday}/${data.length}（${(withWeekday / data.length * 100).toFixed(1)}%）；周一至周日 ${weekdayDist.join(' / ')}`);
 console.log(`条目总数：${data.length}；问题总数：${total}`);
 process.exit(total ? 1 : 0);
