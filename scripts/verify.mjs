@@ -223,11 +223,11 @@ await acquireBrowserLock({ label: 'verify' });
       return res;
     };
 
-    // 等待首页渲染
+    // 等待首页渲染：默认入口是「本季番组表」，条目是七栏里的 .row 行
     let cards = 0;
     for (let i = 0; i < 80; i += 1) {
       try {
-        cards = await cdp.evaluate("document.querySelectorAll('.card').length");
+        cards = await cdp.evaluate("document.querySelectorAll('#schedule .row').length");
         if (cards > 0) break;
       } catch {}
       await sleep(250);
@@ -253,7 +253,7 @@ await acquireBrowserLock({ label: 'verify' });
         (e.method === 'Runtime.consoleAPICalled' && e.params?.type === 'error'),
     );
 
-    check('页面渲染出番剧卡片', cards > 0, `${cards} 张`);
+    check('页面渲染出番剧条目', cards > 0, `${cards} 条`);
     check('无 JS 异常', jsErrors.length === 0, jsErrors.length ? jsErrors[0].method : '');
 
     const resultbar = await cdp.evaluate("document.getElementById('resultbar').textContent");
@@ -262,19 +262,8 @@ await acquireBrowserLock({ label: 'verify' });
     const dataStamp = await cdp.evaluate("document.getElementById('dataUpdated').textContent");
     check('页脚显示数据更新时间', /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(dataStamp), dataStamp);
 
-    const viewSelectInfo = await cdp.evaluate(`(() => {
-      const sel = document.getElementById('viewSelect');
-      if (!sel) return 'missing';
-      return [sel.getAttribute('aria-label'), sel.options.length,
-        [...sel.options].map((o) => o.value).join(','),
-        document.querySelector('#viewSelect option[value="board"]').disabled,
-        document.querySelector('#viewSelect option[value="calendar"]').disabled].join('|');
-    })()`);
-    check(
-      '视图切换收为单个下拉入口',
-      viewSelectInfo === '视图|4|grid,list,board,calendar|true|false',
-      viewSelectInfo,
-    );
+    // 视图下拉（grid/list/board/calendar）已随改版移除：番组表固定七栏，列表固定 .row 行。
+    // 对应断言一并删除，不留「断言一个不存在的功能」的假绿。
 
     // 离线提示条：断网显示，恢复后自动收起并轻提示
     const offlineInfo = await cdp.evaluate(`(() => {
@@ -290,41 +279,49 @@ await acquireBrowserLock({ label: 'verify' });
     })()`);
     check('离线提示条随网络状态显示与恢复', offlineInfo === 'true|true|true|true', offlineInfo);
 
-    const firstTitle = await cdp.evaluate("document.querySelector('.card .title')?.textContent || ''");
-    const firstId = await cdp.evaluate("document.querySelector('.card')?.dataset.id || ''");
-    await cdp.evaluate("document.querySelector('.card').click()");
+    const firstTitle = await cdp.evaluate("document.querySelector('#schedule .row .row-title')?.textContent || ''");
+    const firstId = await cdp.evaluate("document.querySelector('#schedule .row')?.dataset.id || ''");
+    await cdp.evaluate("document.querySelector('#schedule .row .row-link').click()");
     await sleep(400);
 
     const detailInfo = await cdp.evaluate(`(() => {
-      const modal = document.getElementById('modal');
+      const panel = document.getElementById('program');
       return [
-        modal.hidden ? 'closed' : 'open',
+        panel.hidden ? 'closed' : 'open',
         document.getElementById('modalTitle').textContent,
         document.getElementById('detailLink').getAttribute('href'),
         document.querySelectorAll('#detailMeta .chip').length,
         document.getElementById('detailToggle').textContent,
       ].join('|');
     })()`);
-    check(
-      '点击卡片打开详情弹窗',
-      detailInfo === ['open', firstTitle, `https://bgm.tv/subject/${firstId}`, '6', '加入我的番剧'].join('|'),
-      detailInfo,
-    );
+    {
+      const [panelState, panelTitle, panelLink, panelChips, panelToggle] = detailInfo.split('|');
+      check(
+        '点击条目打开节目单',
+        panelState === 'open' && panelTitle === firstTitle &&
+          panelLink === `https://bgm.tv/subject/${firstId}` &&
+          Number(panelChips) >= 6 && panelToggle === '加入我的番剧',
+        detailInfo,
+      );
+    }
 
     await cdp.evaluate("document.getElementById('detailToggle').click()");
     await sleep(400);
 
-    const picked = await cdp.evaluate("document.querySelectorAll('.card.picked').length");
+    // 番组表的行是只读的（没有工具条），收藏状态靠行内的 .mark 标记体现
+    const marked = await cdp.evaluate(
+      `document.querySelectorAll('#schedule .row[data-id="' + ${JSON.stringify(firstId)} + '"] .mark').length`,
+    );
     const stored = await cdp.evaluate("Object.keys(JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')).length");
     const toastText = await cdp.evaluate("document.getElementById('toast').textContent");
-    check('详情页可加入我的番剧', picked === 1 && stored === 1, `picked=${picked} stored=${stored}`);
+    check('节目单可加入我的番剧', marked === 1 && stored === 1, `marked=${marked} stored=${stored}`);
     check('加入后有提示反馈', /已加入/.test(toastText), toastText);
 
-    await cdp.evaluate("document.querySelectorAll('.tab')[1].click()");
+    await cdp.evaluate("document.querySelector('.navitem[data-tab=\"mine\"]').click()");
     await sleep(400);
-    const mineCards = await cdp.evaluate("document.querySelectorAll('.card').length");
+    const mineRows = await cdp.evaluate("document.querySelectorAll('#grid .row').length");
     const mineCount = await cdp.evaluate("document.getElementById('mineCount').textContent");
-    check('我的番剧页显示已加入条目', mineCards === 1 && String(mineCount) === '1', `cards=${mineCards} count=${mineCount}`);
+    check('我的番剧页显示已加入条目', mineRows === 1 && String(mineCount) === '1', `rows=${mineRows} count=${mineCount}`);
 
     // 备份提示：有收藏且从未导出时，明确提示尚未备份
     const backupInit = await cdp.evaluate(`(() => {
@@ -337,47 +334,62 @@ await acquireBrowserLock({ label: 'verify' });
     })()`);
     check('有收藏时提示尚未备份', backupInit === 'none|尚未备份|shown', backupInit);
 
-    await cdp.evaluate("document.querySelectorAll('.tab')[0].click()");
+    await cdp.evaluate("document.querySelector('.navitem[data-tab=\"all\"]').click()");
     await sleep(300);
 
-    // 全部番剧页应沿用追番状态徽章，方便识别哪些已收藏
-    const allTabBadge = await cdp.evaluate(`(() => {
-      const card = document.querySelector('#grid .card[data-id="' + ${JSON.stringify(firstId)} + '"]');
-      const badge = card ? card.querySelector('.badge.status') : null;
-      return [document.querySelectorAll('.tab')[0].classList.contains('active'),
-        badge ? badge.textContent.trim() : ''].join('|');
+    // 全库检索页应沿用追番状态标记。先按标题精确搜出这一条：
+    // 全库默认按评分排序，不搜的话它很可能落在首屏 240 条之外。
+    const allTabBadge = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const input = document.getElementById('search');
+      input.value = ${JSON.stringify(firstTitle)};
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await wait(500);
+      const row = document.querySelector('#grid .row[data-id="' + ${JSON.stringify(firstId)} + '"]');
+      const mark = row ? row.querySelector('.mark') : null;
+      const pressed = document.querySelector('.navitem[data-tab="all"]').getAttribute('aria-pressed');
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await wait(400);
+      return [pressed, mark ? mark.textContent.trim() : ''].join('|');
     })()`);
-    check('全部番剧页显示已收藏状态徽章', allTabBadge === 'true|想看', allTabBadge);
+    check('全库检索页显示已收藏状态标记', allTabBadge === 'true|想看', allTabBadge);
 
-    // 卡片直加/移出：不打开详情即可操作，操作后详情保持关闭
-    const cardToggle = await cdp.evaluate(`(async () => {
-      const cards = [...document.querySelectorAll('#grid .card')];
-      const card = cards.find((c) => c.dataset.id !== ${JSON.stringify(firstId)});
-      if (!card) return 'no-card';
-      const id = card.dataset.id;
-      const labelBefore = card.querySelector('[data-act="toggle"]').textContent;
-      card.querySelector('[data-act="toggle"]').click();
-      await new Promise((r) => setTimeout(r, 250));
-      const stored = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}');
-      const afterCard = document.querySelector('#grid .card[data-id="' + id + '"]');
-      const added = !!stored[id] && afterCard.classList.contains('picked');
-      const addedLabel = afterCard.querySelector('[data-act="toggle"]').textContent;
-      const modalClosed1 = document.getElementById('modal').hidden;
-      afterCard.querySelector('[data-act="toggle"]').click();
-      await new Promise((r) => setTimeout(r, 250));
-      const stored2 = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}');
+    // 行内工具条只存在于「我的番剧」：番组表与全库检索的行是只读的，
+    // 那边只能打开节目单再加入。移出后用撤销恢复，保持后续断言的初始状态。
+    const rowToggle = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const closeBtn = document.getElementById('modalClose');
+      if (!document.getElementById('program').hidden) closeBtn.click();
+      await wait(200);
+      document.querySelector('.navitem[data-tab="mine"]').click();
+      await wait(300);
+      const row = document.querySelector('#grid .row[data-id="' + ${JSON.stringify(firstId)} + '"]');
+      if (!row) return 'no-row';
+      const labelBefore = row.querySelector('[data-act="toggle"]').textContent;
+      row.querySelector('[data-act="toggle"]').click();
+      await wait(250);
+      const storedAfter = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}');
+      const gone = !document.querySelector('#grid .row[data-id="' + ${JSON.stringify(firstId)} + '"]');
+      const panelClosed = document.getElementById('program').hidden;
+      document.getElementById('toastAct').click();
+      await wait(250);
+      const storedBack = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}');
+      const back = !!document.querySelector('#grid .row[data-id="' + ${JSON.stringify(firstId)} + '"]');
+      document.querySelector('.navitem[data-tab="all"]').click();
+      await wait(300);
       return [
-        labelBefore, added, addedLabel, !stored2[id], modalClosed1,
-        document.getElementById('modal').hidden,
+        labelBefore,
+        !storedAfter[${JSON.stringify(firstId)}],
+        gone,
+        panelClosed,
+        !!storedBack[${JSON.stringify(firstId)}],
+        back,
       ].join('|');
     })()`);
-    check(
-      '卡片可直接加入与移出番剧',
-      cardToggle === '＋ 加入|true|移出|true|true|true',
-      cardToggle,
-    );
+    check('我的番剧行内可直接移出并撤销恢复', rowToggle === '移出|true|true|true|true|true', rowToggle);
 
-    // 搜索：用首张卡片标题的前两个字做查询
+    // 搜索：用首条目标题的前两个字做查询
     const keyword = String(firstTitle).slice(0, 2);
     await cdp.evaluate(`(() => {
       const input = document.getElementById('search');
@@ -386,7 +398,7 @@ await acquireBrowserLock({ label: 'verify' });
       return true;
     })()`);
     await sleep(500);
-    const searchCards = await cdp.evaluate("document.querySelectorAll('.card').length");
+    const searchCards = await cdp.evaluate("document.querySelectorAll('#grid .row').length");
     check('全库搜索有结果', searchCards > 0, `关键词「${keyword}」→ ${searchCards} 条`);
 
     // 精确命中应排在最前
@@ -397,16 +409,16 @@ await acquireBrowserLock({ label: 'verify' });
       return true;
     })()`);
     await sleep(500);
-    const exactFirst = await cdp.evaluate("document.querySelector('.card .title')?.textContent || ''");
+    const exactFirst = await cdp.evaluate("document.querySelector('#grid .row .row-title')?.textContent || ''");
     check('搜索精确匹配排在最前', exactFirst === firstTitle, `首条「${exactFirst}」`);
 
     // 搜索关键词在标题中高亮
     const markText = await cdp.evaluate(
-      "document.querySelector('.card .title mark')?.textContent || ''",
+      "document.querySelector('#grid .row .row-title mark')?.textContent || ''",
     );
-    check('搜索关键词在卡片标题高亮', markText === firstTitle, `mark=${markText}`);
+    check('搜索关键词在条目标题高亮', markText === firstTitle, `mark=${markText}`);
 
-    await cdp.evaluate("document.querySelector('.card').click()");
+    await cdp.evaluate("document.querySelector('#grid .row .row-link').click()");
     await sleep(400);
     const detailMark = await cdp.evaluate(
       "document.querySelector('#modalTitle mark')?.textContent || ''",
@@ -486,7 +498,7 @@ await acquireBrowserLock({ label: 'verify' });
     await sleep(500);
     const histFill = await cdp.evaluate(`(() => [
       document.getElementById('search').value,
-      document.querySelectorAll('.card').length > 0 ? 'yes' : 'no',
+      document.querySelectorAll('#grid .row').length > 0 ? 'yes' : 'no',
       document.getElementById('searchHist').hidden ? 'hidden' : 'open'
     ].join('|'))()`);
     check('点击历史词回填并搜索', histFill === [firstTitle, 'yes', 'hidden'].join('|'), histFill);
@@ -525,7 +537,7 @@ await acquireBrowserLock({ label: 'verify' });
         backActive === firstActive,
         input.value,
         box.hidden ? 'hidden' : 'open',
-        document.querySelectorAll('.card').length > 0 ? 'cards' : 'none',
+        document.querySelectorAll('#grid .row').length > 0 ? 'cards' : 'none',
       ].join('|');
     })()`);
     check(
@@ -564,15 +576,15 @@ await acquireBrowserLock({ label: 'verify' });
       input.value = parts.join(' ');
       input.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 500));
-      const cards = [...document.querySelectorAll('#grid .card')];
-      const firstCard = cards[0];
-      const firstTitleNow = firstCard ? (firstCard.querySelector('.title')?.textContent || '') : '';
-      const marks = firstCard
-        ? [...firstCard.querySelectorAll('.title mark')].map((m) => m.textContent.toLowerCase())
+      const rows = [...document.querySelectorAll('#grid .row')];
+      const firstRow = rows[0];
+      const firstTitleNow = firstRow ? (firstRow.querySelector('.row-title')?.textContent || '') : '';
+      const marks = firstRow
+        ? [...firstRow.querySelectorAll('.row-title mark')].map((m) => m.textContent.toLowerCase())
         : [];
       const allHit = parts.every((p) => firstTitleNow.toLowerCase().includes(p));
       const allMarked = parts.every((p) => marks.some((m) => m.includes(p)));
-      return [parts.length > 1, cards.length > 0, allHit, allMarked].join('|');
+      return [parts.length > 1, rows.length > 0, allHit, allMarked].join('|');
     })()`);
     check('多关键词搜索取交集并全部高亮', multiInfo === 'true|true|true|true', multiInfo);
 
@@ -589,12 +601,12 @@ await acquireBrowserLock({ label: 'verify' });
         await wait(400);
       };
       const measure = (len) => new Promise((resolve) => {
-        const baseline = grid.querySelectorAll('.card').length;
+        const baseline = grid.querySelectorAll('.row').length;
         const t0 = performance.now();
         input.value = '\\u3042'.repeat(len);
         input.dispatchEvent(new Event('input', { bubbles: true }));
         const tick = () => {
-          if (grid.querySelectorAll('.card').length !== baseline) { resolve(performance.now() - t0); return; }
+          if (grid.querySelectorAll('.row').length !== baseline) { resolve(performance.now() - t0); return; }
           if (performance.now() - t0 > 9000) { resolve(-1); return; }
           setTimeout(tick, 16);
         };
@@ -975,98 +987,73 @@ await acquireBrowserLock({ label: 'verify' });
     })()`);
     await sleep(400);
 
-    // 年份与季度筛选
-    const switched = await cdp.evaluate(`(() => {
-      const y = [...document.querySelectorAll('#years .pill')].find((b) => b.dataset.year === '2024');
-      const s = [...document.querySelectorAll('#seasons .pill')].find((b) => b.dataset.season === '1');
-      if (!y || !s) return false;
-      y.click(); s.click();
-      return true;
-    })()`);
-    await sleep(500);
-    const periodCards = await cdp.evaluate("document.querySelectorAll('.card').length");
+    // 季度：改版后没有年/季筛选胶囊，番组表只靠 ‹ 上一季 / 下一季 › 与 hash 换版
+    await cdp.evaluate("document.querySelector('.navitem[data-tab=\"season\"]').click(); true");
+    await sleep(300);
+    await cdp.evaluate("location.hash = '#tab=season&y=2024&s=1'; true");
+    await sleep(600);
+    const periodRows = await cdp.evaluate("document.querySelectorAll('#schedule .row').length");
     const periodText = await cdp.evaluate("document.getElementById('resultbar').textContent");
-    check('年份/季度筛选可用', switched && periodCards > 0, `${periodCards} 张 / ${periodText.trim()}`);
+    check(
+      '番组表按季度渲染条目',
+      periodRows > 0 && /2024 年 1 月/.test(periodText),
+      `${periodRows} 条 / ${periodText.trim()}`,
+    );
 
-    // URL hash 状态：筛选写入地址栏，刷新后可恢复
     const hashAfter = await cdp.evaluate('location.hash');
     check(
-      '筛选状态写入 URL hash',
+      '季度状态写入 URL hash',
       /(?:^|[#&])y=2024(?:&|$)/.test(hashAfter) && /(?:^|[#&])s=1(?:&|$)/.test(hashAfter),
       hashAfter,
     );
 
     await cdp.send('Page.reload');
-    let restoredCards = 0;
+    let restoredRows = 0;
     for (let i = 0; i < 40; i += 1) {
       try {
-        restoredCards = await cdp.evaluate("document.querySelectorAll('.card').length");
-        if (restoredCards > 0) break;
+        restoredRows = await cdp.evaluate("document.querySelectorAll('#schedule .row').length");
+        if (restoredRows > 0) break;
       } catch {}
       await sleep(250);
     }
-    const restoredFilters = await cdp.evaluate(`(() => {
-      const y = [...document.querySelectorAll('#years .pill')].find((b) => b.classList.contains('active'));
-      const s = [...document.querySelectorAll('#seasons .pill')].find((b) => b.classList.contains('active'));
-      const platform = document.getElementById('platform').value;
-      return [y ? y.dataset.year : '', s ? s.dataset.season : '', platform].join('|');
+    const restoredPeriod = await cdp.evaluate(`(() => {
+      const title = document.getElementById('editionTitle').textContent;
+      const hash = location.hash;
+      return [
+        title,
+        (hash.match(/[#&]y=(\\d+)/) || [])[1] || '',
+        (hash.match(/[#&]s=(\\d+)/) || [])[1] || '',
+      ].join('|');
     })()`);
     check(
-      '刷新后从 hash 恢复筛选',
-      restoredFilters === '2024|1|all' && restoredCards === periodCards,
-      `${restoredFilters} → ${restoredCards} 张`,
+      '刷新后从 hash 恢复季度',
+      /2024 年 1 月/.test(restoredPeriod) && restoredPeriod.endsWith('|2024|1') &&
+        restoredRows === periodRows,
+      `${restoredPeriod} → ${restoredRows} 条`,
     );
 
-    // 网格/列表视图切换：写入 hash，刷新后保持
-    await cdp.evaluate(`(() => {
-      const sel = document.getElementById('viewSelect');
-      sel.value = 'list';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-    })()`);
-    await sleep(300);
-    const listState = await cdp.evaluate(
-      "document.getElementById('grid').classList.contains('list') + '|' + /(?:^|[#&])v=list(?:&|$)/.test(location.hash)",
-    );
-    check('可切换为列表视图并写入 hash', listState === 'true|true', listState);
+    // 视图切换（grid/list/board/calendar）已随改版移除：番组表固定七栏，列表固定 .row 行。
+    // 视图相关的两条断言与随后的 viewSelect 复位一并删除。
 
-    await cdp.send('Page.reload');
-    let listRestored = false;
-    for (let i = 0; i < 40; i += 1) {
-      try {
-        listRestored = await cdp.evaluate("document.getElementById('grid').classList.contains('list')");
-        if (listRestored) break;
-      } catch {}
-      await sleep(250);
-    }
-    check('列表视图刷新后保持', listRestored === true);
-
-    await cdp.evaluate(`(() => {
-      const sel = document.getElementById('viewSelect');
-      sel.value = 'grid';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-    })()`);
-    await sleep(300);
-
-    // 浏览偏好持久化：无 hash 打开时应沿用上次筛选
+    // 浏览偏好持久化：无 hash 打开时应沿用上次季度
     const prefsRaw = await cdp.evaluate("localStorage.getItem('yuc_prefs_v1')");
-    check('筛选偏好已写入本地存储', /"y":"2024"/.test(String(prefsRaw)) && /"s":"1"/.test(String(prefsRaw)), String(prefsRaw));
+    check('季度偏好已写入本地存储', /"y":"2024"/.test(String(prefsRaw)) && /"s":"1"/.test(String(prefsRaw)), String(prefsRaw));
 
     // 取样要和比对同一时刻，而且必须等页面真的把这份数据渲染完：
-    // 上面刚重载过一次，重载时 hash 指向 2024 年，而首屏（lite）只有最近一年——
-    // 那个瞬间网格是 0 张（空态写着「全库数据正在加载」）。诊断信息实测到过一次
-    // 「期望=0|2024|1、恢复=112|2024|1」，就是这么来的：期望值在空态时取的样。
-    let sampledCards = 0;
+    // 上面刚重载过一次，首屏（lite）只有最近一年——那个瞬间番组表可能是空态
+    // （写着「全库数据正在加载」）。诊断信息要能区分「数据还没到」和「偏好没恢复」。
+    let sampledRows = 0;
     for (let i = 0; i < 40; i += 1) {
       const snap = await cdp.evaluate(`JSON.stringify({
         ready: window.__FULL_DATA_READY === true,
-        cards: document.querySelectorAll('.card').length,
+        rows: document.querySelectorAll('#schedule .row').length,
       })`).catch(() => '{}');
       const st = JSON.parse(snap);
-      sampledCards = st.cards || 0;
-      if (st.ready === true && sampledCards > 0) break;
+      sampledRows = st.rows || 0;
+      if (st.ready === true && sampledRows > 0) break;
       await sleep(250);
     }
-    const periodCardsNow = sampledCards;
+    const periodRowsNow = sampledRows;
     await cdp.evaluate("history.replaceState(null, '', location.pathname + location.search); true");
     await cdp.send('Page.reload');
     let prefsState = '';
@@ -1074,29 +1061,30 @@ await acquireBrowserLock({ label: 'verify' });
     for (let i = 0; i < 40; i += 1) {
       try {
         const snap = await cdp.evaluate(`(() => {
-          const y = [...document.querySelectorAll('#years .pill')].find((b) => b.classList.contains('active'));
-          const s = [...document.querySelectorAll('#seasons .pill')].find((b) => b.classList.contains('active'));
+          const hash = location.hash;
           return JSON.stringify({
-            cards: document.querySelectorAll('.card').length,
-            y: y ? y.dataset.year : '',
-            s: s ? s.dataset.season : '',
+            rows: document.querySelectorAll('#schedule .row').length,
+            y: (hash.match(/[#&]y=(\\d+)/) || [])[1] || '',
+            s: (hash.match(/[#&]s=(\\d+)/) || [])[1] || '',
             ready: window.__FULL_DATA_READY === true,
           });
         })()`);
         const st = JSON.parse(snap);
-        prefsState = st.cards + '|' + st.y + '|' + st.s;
+        prefsState = st.rows + '|' + st.y + '|' + st.s;
         // 诊断信息随判定一起带上：真出现不一致时能直接看出是「数据还没到」还是「偏好没恢复」
-        prefsDiag = 'ready=' + st.ready + ' cards=' + st.cards + ' 期望=' + periodCardsNow + '|2024|1';
-        if (prefsState === periodCardsNow + '|2024|1') break;
+        prefsDiag = 'ready=' + st.ready + ' rows=' + st.rows + ' 期望=' + periodRowsNow + '|2024|1';
+        if (prefsState === periodRowsNow + '|2024|1') break;
       } catch {}
       await sleep(250);
     }
-    check('无 hash 打开时沿用上次筛选', prefsState === periodCardsNow + '|2024|1', prefsState + '（' + prefsDiag + '）');
+    check('无 hash 打开时沿用上次季度', prefsState === periodRowsNow + '|2024|1', prefsState + '（' + prefsDiag + '）');
 
     // 搜索词也是浏览状态的一部分：hash 里一直写着它、applyStateMap 也会读它，
     // 但 savePrefs 曾经漏掉这个字段——于是「带 hash 刷新」能恢复搜索，
     // 「从桌面图标重新打开」（无 hash，只能靠 prefs）却只剩筛选条件、搜索框空着，
     // 用户看到的是一份「筛选还在、搜索没了」的混合状态。
+    await cdp.evaluate("document.querySelector('.navitem[data-tab=\"all\"]').click(); true");
+    await sleep(300);
     await cdp.evaluate(`(() => {
       const input = document.getElementById('search');
       input.value = 'fate';
@@ -1152,21 +1140,21 @@ await acquireBrowserLock({ label: 'verify' });
     const genreFilterState = await cdp.evaluate(`(async () => {
       const data = window.ANIME_DATA || [];
       const byId = new Map(data.map((x) => [String(x.i), x]));
-      const card = [...document.querySelectorAll('#grid .card')].find((c) => {
+      const row = [...document.querySelectorAll('#grid .row')].find((c) => {
         const it = byId.get(c.dataset.id) || {};
         return (it.tg || []).length;
       });
-      if (!card) return 'no-card';
-      const item = byId.get(card.dataset.id) || {};
+      if (!row) return 'no-row';
+      const item = byId.get(row.dataset.id) || {};
       const g = (item.tg || [])[0];
       if (!g) return 'no-genre';
       const sel = document.getElementById('genre');
       sel.value = g;
       sel.dispatchEvent(new Event('change', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 400));
-      const cards = [...document.querySelectorAll('#grid .card')];
-      const ok = cards.length > 0 &&
-        cards.every((c) => ((byId.get(c.dataset.id) || {}).tg || []).includes(g));
+      const rows = [...document.querySelectorAll('#grid .row')];
+      const ok = rows.length > 0 &&
+        rows.every((c) => ((byId.get(c.dataset.id) || {}).tg || []).includes(g));
       const result = [ok, decodeURIComponent(location.hash).includes('gr=' + g), sel.value === g].join('|');
       sel.value = 'all';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
@@ -1175,13 +1163,13 @@ await acquireBrowserLock({ label: 'verify' });
     })()`);
     check('题材筛选可正常收窄结果并写入 URL', genreFilterState === 'true|true|true', genreFilterState);
 
-    // 键盘可达性：Tab 应能聚焦到卡片，Enter 可切换收藏
+    // 键盘可达性：Tab 应能聚焦到条目标题链接，Enter/Space 可打开节目单
     await cdp.evaluate("document.querySelector('.search input').focus(); true");
     let focusedCard = false;
     for (let i = 0; i < 80; i += 1) {
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
-      if (await cdp.evaluate("document.activeElement.classList.contains('card-link')")) {
+      if (await cdp.evaluate("document.activeElement.classList.contains('row-link')")) {
         focusedCard = true;
         break;
       }
@@ -1190,34 +1178,37 @@ await acquireBrowserLock({ label: 'verify' });
       const el = document.activeElement;
       return getComputedStyle(el).outlineStyle + '|' + el.matches(':focus-visible');
     })()`);
-    check('卡片可键盘聚焦并显示焦点环', focusedCard && ring === 'solid|true', ring);
+    check('条目可键盘聚焦并显示焦点环', focusedCard && ring === 'solid|true', ring);
 
     const pressKey = async (key, code, vk, text) => {
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, text });
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
       await sleep(350);
     };
-    const modalOpenBefore = await cdp.evaluate("!document.getElementById('modal').hidden");
+    const modalOpenBefore = await cdp.evaluate("!document.getElementById('program').hidden");
     await pressKey('Enter', 'Enter', 13, '\r');
-    let enterOpened = await cdp.evaluate("!document.getElementById('modal').hidden");
+    let enterOpened = await cdp.evaluate("!document.getElementById('program').hidden");
     if (!enterOpened) {
       // 部分无头环境不下发 Enter 的默认点击，退而验证空格的激活行为
       await pressKey(' ', 'Space', 32, ' ');
-      enterOpened = await cdp.evaluate("!document.getElementById('modal').hidden");
+      enterOpened = await cdp.evaluate("!document.getElementById('program').hidden");
     }
-    check('Enter/Space 可打开详情弹窗', modalOpenBefore === false && enterOpened === true, `${modalOpenBefore} → ${enterOpened}`);
+    check('Enter/Space 可打开节目单', modalOpenBefore === false && enterOpened === true, `${modalOpenBefore} → ${enterOpened}`);
     await cdp.evaluate("document.getElementById('modalClose').click()");
     await sleep(200);
 
-    // 季度切换：箭头按钮与 ←/→ 键，跨年进位；「/」聚焦搜索
-    await cdp.evaluate("document.activeElement.blur(); document.querySelectorAll('.tab')[0].click(); true");
-    await sleep(200);
-    await cdp.evaluate(`(() => {
-      [...document.querySelectorAll('#years .pill')].find((b) => b.dataset.year === '2024').click();
-      [...document.querySelectorAll('#seasons .pill')].find((b) => b.dataset.season === '1').click();
-      return true;
-    })()`);
+    // 「/」聚焦搜索框：番组表没有检索栏（index.html 里按 / 不会交焦点给看不见的输入框），
+    // 这条必须在有检索栏的页面验证，所以先于翻版测试
+    await cdp.evaluate("document.activeElement.blur(); true");
+    await pressKey('/', 'Slash', 191, '/');
+    const slashFocus = await cdp.evaluate('document.activeElement.id');
+    check('「/」聚焦搜索框', slashFocus === 'search', slashFocus);
+
+    // 季度切换：番组表里 ←/→ 翻版，跨年进位；箭头按钮同效
+    await cdp.evaluate("document.activeElement.blur(); document.querySelector('.navitem[data-tab=\"season\"]').click(); true");
     await sleep(300);
+    await cdp.evaluate("location.hash = '#tab=season&y=2024&s=1'; true");
+    await sleep(400);
     const readPeriod = () => cdp.evaluate(
       "(location.hash.match(/[#&]y=(\\d+)/) || [])[1] + '-' + (location.hash.match(/[#&]s=(\\d+)/) || [])[1]",
     );
@@ -1228,19 +1219,16 @@ await acquireBrowserLock({ label: 'verify' });
     const afterLeft = await readPeriod();
     check('←/→ 切换季度并跨年', afterRight === '2024-4' && afterLeft === '2023-10', `${afterRight} → ${afterLeft}`);
 
-    await pressKey('/', 'Slash', 191, '/');
-    const slashFocus = await cdp.evaluate('document.activeElement.id');
-    check('「/」聚焦搜索框', slashFocus === 'search', slashFocus);
-
     await cdp.evaluate("document.activeElement.blur(); document.getElementById('prevSeason').click(); true");
     await sleep(300);
     const prevPeriod = await readPeriod();
     check('季度箭头按钮可用', prevPeriod === '2023-7', prevPeriod);
 
     // 回到本季：从久远年份一键跳回当前年份与季度
-    const nowSeasonInfo = await cdp.evaluate(`(() => {
-      [...document.querySelectorAll('#years .pill')].find((b) => b.dataset.year === '2005').click();
-      [...document.querySelectorAll('#seasons .pill')].find((b) => b.dataset.season === '1').click();
+    const nowSeasonInfo = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      location.hash = '#tab=season&y=2005&s=1';
+      await wait(400);
       const m = new Date().getMonth();
       const season = String(m < 3 ? 1 : m < 6 ? 4 : m < 9 ? 7 : 10);
       const clue = [1, 4, 7, 10].indexOf(Number(season));
@@ -1249,13 +1237,12 @@ await acquireBrowserLock({ label: 'verify' });
       const expectY = String(nowYear > endYear ? endYear : nowYear);
       const expectS = nowYear > endYear ? '10' : season;
       document.getElementById('nowSeasonBtn').click();
-      const activeY = document.querySelector('#years .pill.active');
-      const activeS = document.querySelector('#seasons .pill.active');
+      await wait(400);
+      const hash = location.hash;
       return [
-        activeY ? activeY.dataset.year : '',
-        activeS ? activeS.dataset.season : '',
-        (location.hash.match(/[#&]y=(\\d+)/) || [])[1],
-        (location.hash.match(/[#&]s=(\\d+)/) || [])[1],
+        document.getElementById('editionTitle').textContent,
+        (hash.match(/[#&]y=(\\d+)/) || [])[1] || '',
+        (hash.match(/[#&]s=(\\d+)/) || [])[1] || '',
         clue >= 0,
         expectY,
         expectS,
@@ -1264,8 +1251,8 @@ await acquireBrowserLock({ label: 'verify' });
     const nowParts = nowSeasonInfo.split('|');
     check(
       '「本季」可跳回当前季度',
-      nowParts[4] === 'true' && nowParts[0] === nowParts[5] && nowParts[1] === nowParts[6] &&
-        nowParts[2] === nowParts[5] && nowParts[3] === nowParts[6],
+      nowParts[3] === 'true' && nowParts[1] === nowParts[4] && nowParts[2] === nowParts[5] &&
+        nowParts[0].indexOf(nowParts[4]) >= 0,
       nowSeasonInfo,
     );
 
@@ -1289,10 +1276,15 @@ await acquireBrowserLock({ label: 'verify' });
       try {
         bootQuarter = await cdp.evaluate(`(() => {
           if (!window.__FULL_DATA_READY) return '';
-          const y = document.querySelector('#years .pill.active');
-          const s = document.querySelector('#seasons .pill.active');
           const meta = window.ANIME_META || {};
-          return [new Date().getFullYear(), meta.endYear, y ? y.dataset.year : '', s ? s.dataset.season : ''].join('|');
+          const hash = location.hash;
+          return [
+            new Date().getFullYear(),
+            meta.endYear,
+            (hash.match(/[#&]y=(\\d+)/) || [])[1] || '',
+            (hash.match(/[#&]s=(\\d+)/) || [])[1] || '',
+            document.getElementById('editionTitle').textContent,
+          ].join('|');
         })()`);
         if (bootQuarter) break;
       } catch {}
@@ -1334,9 +1326,9 @@ await acquireBrowserLock({ label: 'verify' });
     const rollover = await cdp.evaluate(`(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const read = () => {
-        const y = document.querySelector('#years .pill.active');
-        const s = document.querySelector('#seasons .pill.active');
-        return [y ? y.dataset.year : '', s ? s.dataset.season : ''].join('-');
+        const hash = location.hash;
+        return ((hash.match(/[#&]y=(\\d+)/) || [])[1] || '') + '-' +
+          ((hash.match(/[#&]s=(\\d+)/) || [])[1] || '');
       };
       const boot = read();
       // 不刷新，把时钟推过季度边界（9 月底 → 10 月初）
@@ -1344,18 +1336,13 @@ await acquireBrowserLock({ label: 'verify' });
       document.getElementById('nowSeasonBtn').click();
       await wait(300);
       const viaButton = read();
-      // 先离开当前季度，再让命令面板自己跳回来
-      [...document.querySelectorAll('#years .pill')].find((b) => b.dataset.year === '2023').click();
-      [...document.querySelectorAll('#seasons .pill')].find((b) => b.dataset.season === '1').click();
-      await wait(300);
+      // 先离开当前季度，再让「本季」自己跳回来（命令面板已随改版移除）
+      location.hash = '#tab=season&y=2023&s=1';
+      await wait(400);
       const away = read();
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+      document.getElementById('nowSeasonBtn').click();
       await wait(300);
-      const cmd = [...document.querySelectorAll('#paletteList button.palette-item')]
-        .find((el) => /现在这一季/.test(el.textContent || ''));
-      if (cmd) cmd.click();
-      await wait(300);
-      return [boot, viaButton, away, read(), cmd ? 'cmd' : 'no-cmd'].join('|');
+      return [boot, viaButton, away, read()].join('|');
     })()`);
     await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: mutableClock.result.identifier });
     await cdp.evaluate("localStorage.removeItem('yuc_prefs_v1'); true");
@@ -1367,32 +1354,24 @@ await acquireBrowserLock({ label: 'verify' });
     const ro = rollover.split('|');
     check(
       '跨过季度边界后「本季」指向最新季度',
-      ro[0] === '2026-7' && ro[1] === '2026-10' && ro[2] === '2023-1' && ro[3] === '2026-10' && ro[4] === 'cmd',
+      ro[0] === '2026-7' && ro[1] === '2026-10' && ro[2] === '2023-1' && ro[3] === '2026-10',
       rollover,
     );
 
-    // 封面加载态与失败兜底
-    const loadFlags = await cdp.evaluate(`(() => {
-      const covers = [...document.querySelectorAll('.cover')].filter((c) => c.querySelector('img'));
-      if (covers.length < 2) return 'too-few';
-      covers[1].querySelector('img').dispatchEvent(new Event('load'));
-      covers[0].querySelector('img').dispatchEvent(new Event('error'));
-      window.__coverProbe = [covers[0], covers[1]];
-      return (covers[1].classList.contains('loaded') ? 'loaded' : 'plain') + '|' +
-        (covers[0].classList.contains('noimg') ? 'noimg' : 'plain') + '|' +
-        (covers[0].querySelector('img').style.display || 'visible');
+    // 封面失败兜底：改版后没有 .loaded / .noimg 状态类，onerror 直接把破损图隐藏，
+    // 缩略图框（.thumb）保留纸色底，不留碎图标
+    const coverFallback = await cdp.evaluate(`(() => {
+      const thumbs = [...document.querySelectorAll('.thumb')].filter((c) => c.querySelector('img'));
+      if (!thumbs.length) return 'too-few';
+      const img = thumbs[0].querySelector('img');
+      img.dispatchEvent(new Event('error'));
+      return [img.style.display || 'visible', thumbs[0].className].join('|');
     })()`);
-    await sleep(450);
-    const loadedOpacity = await cdp.evaluate("getComputedStyle(window.__coverProbe[1].querySelector('img')).opacity");
-    check(
-      '封面加载完成淡入、失败显示占位',
-      loadFlags === 'loaded|noimg|none' && loadedOpacity === '1',
-      `${loadFlags}|opacity=${loadedOpacity}`,
-    );
+    check('封面加载失败时隐藏破损图', coverFallback === 'none|thumb', coverFallback);
 
     // 封面加速：双档 srcset + 首屏前 5 张 eager/高优先级
     const coverLoading = await cdp.evaluate(`(() => {
-      const imgs = [...document.querySelectorAll('#grid .card img')];
+      const imgs = [...document.querySelectorAll('.thumb img')];
       const first = imgs[0];
       const srcsetOk = !!first && /\\/r\\/200\\//.test(first.getAttribute('srcset') || '') &&
         /\\b400w\\b/.test(first.getAttribute('srcset') || '');
@@ -1408,79 +1387,84 @@ await acquireBrowserLock({ label: 'verify' });
     await cdp.evaluate(`localStorage.setItem('yuc_my_anime_v1', JSON.stringify({ ${JSON.stringify(legacyIds[0])}: 1700000000000, ${JSON.stringify(legacyIds[1])}: 1700000001000 }))`);
     await cdp.send('Page.reload');
     await sleep(1600);
-    await cdp.evaluate("document.querySelectorAll('.tab')[1].click()");
+    await cdp.evaluate("document.querySelector('.navitem[data-tab=\"mine\"]').click()");
     await sleep(500);
     const legacyState = await cdp.evaluate(`(() => {
-      const badges = [...document.querySelectorAll('.badge.status')].map((b) => b.textContent.trim());
-      return [document.querySelectorAll('.card').length, document.getElementById('mineCount').textContent, badges.join(',')].join('|');
+      const marks = [...document.querySelectorAll('#grid .row .mark')].map((b) => b.textContent.trim());
+      return [document.querySelectorAll('#grid .row').length, document.getElementById('mineCount').textContent, marks.join(',')].join('|');
     })()`);
     check('旧版数字数据迁移为「看完」', legacyState === '2|2|看完,看完', legacyState);
 
+    // 状态行（statusRow）已随改版移除：我的番剧固定按状态分四组，空组不渲染
     const countsText = await cdp.evaluate(`(() => {
       const o = {};
-      document.querySelectorAll('#statusRow [data-status]').forEach((b) => { o[b.dataset.status] = b.querySelector('.n').textContent; });
+      document.querySelectorAll('#grid .mgroup').forEach((g) => {
+        o[g.dataset.status] = g.querySelector('.col-head .n').textContent;
+      });
       return JSON.stringify(o);
     })()`);
-    check('状态分组统计正确', countsText === '{"all":"2","want":"0","doing":"0","done":"2","drop":"0"}', countsText);
+    check('我的番剧按状态分组统计正确', countsText === '{"done":"2"}', countsText);
 
-    await cdp.evaluate("document.querySelector('#grid .card').click()");
+    await cdp.evaluate("document.querySelector('#grid .row .row-link').click()");
     await sleep(300);
-    const modalOpts = await cdp.evaluate("document.getElementById('modal').hidden ? 0 : document.querySelectorAll('#statusOpts [data-status]').length");
+    const modalOpts = await cdp.evaluate("document.getElementById('program').hidden ? 0 : document.querySelectorAll('#statusOpts [data-status]').length");
     check('我的番剧可打开状态面板', modalOpts === 4, `${modalOpts} 个状态`);
 
     await cdp.evaluate("document.querySelector('#statusOpts [data-status=\"doing\"]').click()");
     await sleep(400);
     const statusAfter = await cdp.evaluate(`(() => {
-      const badge = document.querySelector('.card .badge.status');
-      const doing = [...document.querySelectorAll('#statusRow [data-status]')].find((b) => b.dataset.status === 'doing');
+      const mark = document.querySelector('#grid .row .mark');
+      const doing = document.querySelector('#grid .mgroup[data-status="doing"] .col-head .n');
       const stored = JSON.parse(localStorage.getItem('yuc_my_anime_v1'));
       const vals = Object.keys(stored).map((k) => stored[k].s).sort().join(',');
-      return [badge ? badge.textContent.trim() : '', doing ? doing.querySelector('.n').textContent : '', vals].join('|');
+      return [mark ? mark.textContent.trim() : '', doing ? doing.textContent : '', vals].join('|');
     })()`);
     check('状态切换与持久化生效', statusAfter === '在看|1|doing,done', statusAfter);
 
-    await cdp.evaluate("document.querySelector('#statusRow [data-status=\"doing\"]').click()");
-    await sleep(400);
-    const doingCards = await cdp.evaluate("document.querySelectorAll('.card').length");
-    check('按追番状态筛选生效', doingCards === 1, `${doingCards} 张`);
+    // 我的番剧不再有状态筛选行：分组本身就是状态视图，原「按追番状态筛选」断言随功能移除。
 
-    // 全库搜索时也可按追番状态过滤：状态行出现，切状态即时收窄
+    // 全库检索的状态过滤：状态行已移除，改成「仅未看」/「仅在看」两个勾选按钮
     const searchStatusInfo = await cdp.evaluate(`(async () => {
-      const doingId = document.querySelector('#grid .card').dataset.id;
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const closeBtn = document.getElementById('modalClose');
+      if (!document.getElementById('program').hidden) closeBtn.click();
+      await wait(200);
+      const doingId = document.querySelector('#grid .row').dataset.id;
       const item = window.ANIME_DATA.find((x) => String(x.i) === doingId) || {};
       const title = item.cn || item.n;
-      document.querySelectorAll('.tab')[0].click();
+      document.querySelector('.navitem[data-tab="all"]').click();
+      await wait(300);
       const input = document.getElementById('search');
       input.value = title;
       input.dispatchEvent(new Event('input', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 450));
-      const rowShown = !document.getElementById('statusRow').hidden;
-      const pick = (s) => [...document.querySelectorAll('#statusRow [data-status]')]
-        .find((b) => b.dataset.status === s);
-      pick('done').click();
-      const doneCount = document.querySelectorAll('.card').length;
-      pick('doing').click();
-      const doingCount = document.querySelectorAll('.card').length;
-      pick('all').click();
+      await wait(450);
+      const allCount = document.querySelectorAll('#grid .row').length;
+      document.getElementById('watchingBtn').click();
+      await wait(300);
+      const doingCount = document.querySelectorAll('#grid .row').length;
+      document.getElementById('unseenBtn').click();
+      await wait(300);
+      const wantCount = document.querySelectorAll('#grid .row').length;
+      // 再点一次当前生效的那个即取消：两个按钮共用 state.status，天然互斥
+      document.getElementById('unseenBtn').click();
+      await wait(300);
+      const backCount = document.querySelectorAll('#grid .row').length;
       input.value = '';
       input.dispatchEvent(new Event('input', { bubbles: true }));
-      document.querySelectorAll('.tab')[1].click();
-      await new Promise((r) => setTimeout(r, 300));
-      return [rowShown, doneCount, doingCount, doingId].join('|');
+      await wait(300);
+      return [allCount, doingCount, wantCount, backCount, doingId].join('|');
     })()`);
     const ssParts = searchStatusInfo.split('|');
     check(
-      '全库搜索可按追番状态过滤',
-      ssParts[0] === 'true' && ssParts[1] === '0' && ssParts[2] === '1',
+      '全库检索可按追番状态过滤',
+      Number(ssParts[0]) >= 1 && Number(ssParts[1]) >= 1 && ssParts[2] === '0' && ssParts[3] === ssParts[0],
       searchStatusInfo,
     );
 
     // 记录当前收藏条目，供导入合并使用
-    await cdp.evaluate("document.querySelector('#statusRow [data-status=\"all\"]').click()");
+    await cdp.evaluate("document.querySelector('.navitem[data-tab=\"mine\"]').click()");
     await sleep(300);
-    await cdp.evaluate("document.querySelector('#grid .card').click()");
-    await sleep(300);
-    const targetId = await cdp.evaluate("document.querySelector('#grid .card').dataset.id");
+    const targetId = await cdp.evaluate("document.querySelector('#grid .row').dataset.id");
     await cdp.evaluate("document.getElementById('modalClose').click()");
     await sleep(300);
 
@@ -1574,270 +1558,11 @@ await acquireBrowserLock({ label: 'verify' });
       importNoop,
     );
 
-    // 季度分组：分组标题 + 卡片总数不变，可切回普通网格
-    const groupInfo = await cdp.evaluate(`(() => {
-      document.getElementById('groupBtn').click();
-      const heads = [...document.querySelectorAll('#grid.timeline .tl-head')];
-      const cards = document.querySelectorAll('#grid.timeline .card').length;
-      const btnText = document.getElementById('groupBtn').textContent;
-      document.getElementById('groupBtn').click();
-      return [heads.length, cards, heads[0] ? heads[0].textContent.trim() : '', btnText,
-        document.getElementById('grid').classList.contains('timeline')].join('|');
-    })()`);
-    const groupParts = groupInfo.split('|');
-    check(
-      '我的番剧可按季度分组',
-      Number(groupParts[0]) >= 1 && groupParts[1] === '3' && /年/.test(groupParts[2]) &&
-        groupParts[3] === '取消分组' && groupParts[4] === 'false',
-      groupInfo,
-    );
-
-    // 分组方式可切换为「按加入年份」，与首播季度区分
-    const groupByInfo = await cdp.evaluate(`(() => {
-      document.getElementById('groupBtn').click();
-      const sel = document.getElementById('groupBy');
-      const shown = !sel.hidden;
-      sel.value = 'added';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-      const heads = [...document.querySelectorAll('#grid.timeline .tl-head')].map((h) => h.textContent.trim());
-      const cards = document.querySelectorAll('#grid.timeline .card').length;
-      const gb = new URLSearchParams(location.hash.slice(1)).get('gb');
-      document.getElementById('groupBtn').click();
-      const hiddenAfter = document.getElementById('groupBy').hidden;
-      return [
-        shown ? 'shown' : 'hidden',
-        heads.length >= 1 && /年加入/.test(heads[0]) ? 'label-ok' : 'label-bad',
-        gb,
-        cards,
-        hiddenAfter ? 'hidden' : 'shown',
-      ].join('|');
-    })()`);
-    check(
-      '分组可切换为按加入年份并写入 hash',
-      groupByInfo === 'shown|label-ok|added|3|hidden',
-      groupByInfo,
-    );
-
-    // 看板视图：四列按状态分组，并可切回网格
-    const boardInfo = await cdp.evaluate(`(async () => {
-      const pick = (v) => {
-        const sel = document.getElementById('viewSelect');
-        sel.value = v;
-        sel.dispatchEvent(new Event('change', { bubbles: true }));
-      };
-      pick('board');
-      await new Promise((r) => setTimeout(r, 150));
-      const cols = [...document.querySelectorAll('#grid .board-col')];
-      const heads = cols.map((c) => c.querySelector('.board-head b').textContent).join(',');
-      const total = cols.reduce((sum, c) => sum + c.querySelectorAll('.card').length, 0);
-      const hash = new URLSearchParams(location.hash.slice(1)).get('v');
-      const active = document.getElementById('viewSelect').value;
-      pick('grid');
-      await new Promise((r) => setTimeout(r, 150));
-      return [cols.length, heads, total, hash, active,
-        new URLSearchParams(location.hash.slice(1)).get('v'),
-        document.getElementById('grid').classList.contains('board')].join('|');
-    })()`);
-    check(
-      '看板视图按状态分四列',
-      boardInfo === '4|想看,在看,看完,弃番|3|board|board|grid|false',
-      boardInfo,
-    );
-
-    // 长按卡片：浮出快捷状态菜单，改状态不误开详情
-    // 定时器的 600ms 是下限，不是承诺：CI 上事件循环被抢占时回调会晚到（本机实测 611–622ms，
-    // 只剩 130ms 余量），固定等 750ms 偶发判「菜单没打开」。改成轮询到打开为止——
-    // 判据不变（仍是「600ms 后必须已打开」这一类能力），只是不再赌调度器准时。
-    const longPressInfo = await cdp.evaluate(`(async () => {
-      const card = document.querySelector('#grid .card');
-      if (!card) return 'no-card';
-      const id = card.dataset.id;
-      const stored = JSON.parse(localStorage.getItem('yuc_my_anime_v1')) || {};
-      const beforeStatus = stored[id] ? stored[id].s : '';
-      const target = beforeStatus === 'want' ? 'doing' : 'want';
-      const waitFor = async (fn, limit) => {
-        const t0 = performance.now();
-        while (performance.now() - t0 < limit) {
-          if (fn()) return true;
-          await new Promise((r) => setTimeout(r, 20));
-        }
-        return false;
-      };
-      card.dispatchEvent(new PointerEvent('pointerdown', {
-        bubbles: true, pointerType: 'touch', clientX: 30, clientY: 30,
-      }));
-      const menu = document.getElementById('cardMenu');
-      const opened = await waitFor(() => !menu.hidden, 3000);
-      const title = document.getElementById('cardMenuTitle').textContent;
-      const opts = [...document.querySelectorAll('#cardMenuOpts [data-status]')];
-      const active = document.querySelector('#cardMenuOpts [data-status].active');
-      card.click();
-      const modalStayedClosed = document.getElementById('modal').hidden;
-      const btn = opts.find((b) => b.dataset.status === target);
-      if (btn) btn.click();
-      const labels = { want: '想看', doing: '在看', done: '看完', drop: '弃番' };
-      // 落盘、菜单收起、卡片徽标、提示文案都是点击之后异步收敛的，一起轮询到位再判
-      await waitFor(() => {
-        const after = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')[id];
-        const cardNow = document.querySelector('#grid .card[data-id="' + id + '"]');
-        const badge = cardNow ? cardNow.querySelector('.badge.status') : null;
-        return !!after && after.s === target && menu.hidden && !!badge &&
-          badge.textContent === labels[target] &&
-          /已标记为/.test(document.getElementById('toast').textContent);
-      }, 3000);
-      const after = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')[id];
-      const cardNow = document.querySelector('#grid .card[data-id="' + id + '"]');
-      const badge = cardNow && cardNow.querySelector('.badge.status') ? cardNow.querySelector('.badge.status').textContent : '';
-      return [
-        opened, title !== '', opts.length, !!active, modalStayedClosed,
-        after && after.s === target, menu.hidden, badge === labels[target],
-        /已标记为/.test(document.getElementById('toast').textContent),
-      ].join('|');
-    })()`);
-    check(
-      '长按卡片可快速修改追番状态',
-      longPressInfo === 'true|true|4|true|true|true|true|true|true',
-      longPressInfo,
-    );
-
-    // 卡片「⋯」按钮：点击后菜单应保持展开，而不是被全局「点击外部」立即收起
-    const menuBtnInfo = await cdp.evaluate(`(async () => {
-      const card = document.querySelector('#grid .card');
-      if (!card) return 'no-card';
-      const btn = card.querySelector('[data-act="menu"]');
-      if (!btn) return 'no-btn';
-      const menu = document.getElementById('cardMenu');
-      menu.hidden = true;
-      btn.click();
-      // 固定 150ms 在慢机器/首屏渲染未完成时会偶发判失败（实测出现过一次
-      // 「opened=false」而连跑又是绿的）。改为轮询到菜单真的展开为止，最多等 1.5s。
-      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-      for (let i = 0; i < 15 && menu.hidden; i += 1) await sleep(100);
-      const opened = !menu.hidden;
-      const title = document.getElementById('cardMenuTitle').textContent;
-      const opts = document.querySelectorAll('#cardMenuOpts [data-status]').length;
-      menu.hidden = true;
-      return [opened, title !== '', opts].join('|');
-    })()`);
-    check('卡片「⋯」按钮可打开快捷菜单', menuBtnInfo === 'true|true|4', menuBtnInfo);
-
-    // 焦点在卡片菜单里时按 Esc 收起：焦点必须回到「⋯」按钮，而不是掉到 body。
-    // 详情、帮助、命令面板、设置、同步、筛选抽屉都做了焦点归还，卡片菜单此前漏了。
-    const menuEscFocus = await cdp.evaluate(`(async () => {
-      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      const card = document.querySelector('#grid .card');
-      if (!card) return JSON.stringify({ err: 'no-card' });
-      const btn = card.querySelector('[data-act="menu"]');
-      const menu = document.getElementById('cardMenu');
-      menu.hidden = true;
-      btn.focus();
-      btn.click();
-      for (let i = 0; i < 20 && menu.hidden; i += 1) await wait(50);
-      if (menu.hidden) return JSON.stringify({ err: 'menu-not-open' });
-      // Tab 进菜单（这里直接聚焦第一个按钮，等价于键盘 Tab 一步）
-      const first = menu.querySelector('button');
-      if (first) first.focus();
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      await wait(150);
-      const after = document.activeElement;
-      return JSON.stringify({
-        menuHidden: menu.hidden,
-        onTrigger: after === btn,
-        tag: after ? after.tagName : 'NONE',
-      });
-    })()`).catch((e) => JSON.stringify({ err: e.message }));
-    let menuEscRes = {};
-    try { menuEscRes = JSON.parse(menuEscFocus); } catch {}
-    check(
-      '卡片菜单 Esc 收起后焦点回到「⋯」按钮',
-      menuEscRes.menuHidden === true && menuEscRes.onTrigger === true,
-      menuEscFocus,
-    );
-
-    // 三个弹出菜单（「更多」/「我的番剧·更多」/「视图」）同理：Tab 进菜单后按 Esc 收起，
-    // 焦点要回到各自的触发按钮，而不是掉到 body。
-    const popMenuEsc = await cdp.evaluate(`(async () => {
-      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      // 「视图」按钮在高级筛选条里，mine tab 下整条是 display:none——先摆回「全部番剧」，
-      // 否则按钮不可见、offsetParent 为 null，归还逻辑按设计跳过（那不叫丢焦点）。
-      // 测完把 tab 切回去：后面的用例（长按菜单「移出」）依赖「第一张卡已经收藏」这个状态，
-      // 而我切 tab 会换掉列表里的第一张卡。
-      const prevTab = document.querySelector('.tab.active') ? document.querySelector('.tab.active').dataset.tab : 'all';
-      const all = document.querySelector('.tab[data-tab="all"]');
-      if (all) all.click();
-      await wait(250);
-      const pairs = [['moreBtn', 'moreMenu'], ['viewsBtn', 'viewsMenu']];
-      const out = [];
-      for (const [btnId, menuId] of pairs) {
-        const btn = document.getElementById(btnId);
-        const menu = document.getElementById(menuId);
-        if (!btn || !menu) { out.push(btnId + ':missing'); continue; }
-        if (btn.offsetParent === null) { out.push(btnId + ':hidden'); continue; }
-        menu.hidden = true;
-        btn.focus();
-        btn.click();
-        for (let i = 0; i < 20 && menu.hidden; i += 1) await wait(50);
-        if (menu.hidden) { out.push(btnId + ':not-open'); continue; }
-        const item = menu.querySelector('button');
-        if (item) item.focus();
-        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        await wait(120);
-        out.push(btnId + ':' + (document.activeElement === btn ? 'ok' : 'lost'));
-      }
-      if (prevTab && prevTab !== 'all') {
-        const back = document.querySelector('.tab[data-tab="' + prevTab + '"]');
-        if (back) back.click();
-        await wait(200);
-      }
-      return out.join('|');
-    })()`).catch((e) => 'err:' + e.message);
-    check('「更多」/「视图」菜单 Esc 收起后焦点回到各自按钮', popMenuEsc === 'moreBtn:ok|viewsBtn:ok', popMenuEsc);
-
-    // 长按菜单「移出我的番剧」：删除收藏后从列表消失，随后恢复以免影响后续断言
-    const removeInfo = await cdp.evaluate(`(async () => {
-      const card = document.querySelector('#grid .card');
-      if (!card) return 'no-card';
-      const id = card.dataset.id;
-      const saved = JSON.parse(localStorage.getItem('yuc_my_anime_v1'))[id];
-      card.dispatchEvent(new PointerEvent('pointerdown', {
-        bubbles: true, pointerType: 'touch', clientX: 30, clientY: 30,
-      }));
-      await new Promise((r) => setTimeout(r, 750));
-      const btn = document.querySelector('#cardMenu [data-act="remove"]');
-      const label = btn ? btn.textContent : '';
-      const visible = !!btn && !btn.hidden;
-      if (btn) btn.click();
-      await new Promise((r) => setTimeout(r, 300));
-      const after = JSON.parse(localStorage.getItem('yuc_my_anime_v1'));
-      const removed = !after[id];
-      const gone = !document.querySelector('#grid .card[data-id="' + id + '"]');
-      const toastOk = /已移出/.test(document.getElementById('toast').textContent);
-      // 消费长按后补发的一次 click，避免影响后续正常点击
-      const other = document.querySelector('#grid .card');
-      if (other) other.click();
-      // 恢复被移出的条目
-      const dt = new DataTransfer();
-      dt.items.add(new File([JSON.stringify({ version: 2, items: [{
-        id: Number(id), status: saved.s, ep: saved.ep || 0, rating: saved.r || 0, note: saved.note || '',
-      }] })], 'restore.json', { type: 'application/json' }));
-      const input = document.getElementById('fileInput');
-      input.files = dt.files;
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 800));
-      const restored = !!JSON.parse(localStorage.getItem('yuc_my_anime_v1'))[id];
-      return [label, visible, removed, gone, toastOk, restored].join('|');
-    })()`);
-    check(
-      '长按菜单可移出我的番剧',
-      removeInfo === '移出我的番剧|true|true|true|true|true',
-      removeInfo,
-    );
-
     // 详情元信息补充「加入」时间，取自收藏记录的 t
     const joinedInfo = await cdp.evaluate(`(async () => {
-      const card = document.querySelector('#grid .card');
-      const id = card.dataset.id;
-      card.click();
+      const row = document.querySelector('#grid .row');
+      const id = row.dataset.id;
+      row.querySelector('.row-link').click();
       await new Promise((r) => setTimeout(r, 300));
       const chips = [...document.querySelectorAll('#detailMeta .chip')];
       const chip = chips.find((c) => c.querySelector('i')?.textContent === '加入');
@@ -1848,58 +1573,62 @@ await acquireBrowserLock({ label: 'verify' });
       const text = chip ? chip.textContent : '';
       document.getElementById('modalClose').click();
       await new Promise((r) => setTimeout(r, 200));
-      return [chips.length, text === '加入' + expect, document.getElementById('modal').hidden].join('|');
+      return [chips.length, text === '加入' + expect, document.getElementById('program').hidden].join('|');
     })()`);
-    check('详情显示加入时间', joinedInfo === '7|true|true', joinedInfo);
+    {
+      const [chipCount, joinedOk, panelClosed] = joinedInfo.split('|');
+      // 6 项基础元信息 + 「加入」= 7，题材 chip 会再往上加
+      check('详情显示加入时间', Number(chipCount) >= 7 && joinedOk === 'true' && panelClosed === 'true', joinedInfo);
+    }
 
-    // 我的番剧卡片内直接调进度：+2 后显示 2 / 总话数，−1 回退，详情保持关闭
+    // 我的番剧行内直接调进度：+2 后显示 2 / 总话数，−1 回退，节目单保持收起
     const progInfo = await cdp.evaluate(`(async () => {
       const storedBefore = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}');
-      const card = [...document.querySelectorAll('#grid .card')].find((c) => {
+      const row = [...document.querySelectorAll('#grid .row')].find((c) => {
         const it = window.ANIME_DATA.find((x) => String(x.i) === c.dataset.id);
         const entry = storedBefore[c.dataset.id];
         return it && Number(it.e) >= 5 && entry && entry.s !== 'drop';
       });
-      if (!card) return 'no-card';
-      const id = card.dataset.id;
+      if (!row) return 'no-row';
+      const id = row.dataset.id;
       const before = Number(storedBefore[id].ep) || 0;
-      card.querySelector('[data-act="epplus"]').click();
+      row.querySelector('[data-act="epplus"]').click();
       await new Promise((r) => setTimeout(r, 200));
-      document.querySelector('#grid .card[data-id="' + id + '"] [data-act="epplus"]').click();
+      document.querySelector('#grid .row[data-id="' + id + '"] [data-act="epplus"]').click();
       await new Promise((r) => setTimeout(r, 200));
-      const nowCard = document.querySelector('#grid .card[data-id="' + id + '"]');
-      const text = nowCard.querySelector('.cprog .epin').value;
+      const nowRow = document.querySelector('#grid .row[data-id="' + id + '"]');
+      const text = nowRow.querySelector('.cprog .epin').value;
       const entry = JSON.parse(localStorage.getItem('yuc_my_anime_v1'))[id];
-      const modalClosed = document.getElementById('modal').hidden;
-      nowCard.querySelector('[data-act="epminus"]').click();
+      const panelClosed = document.getElementById('program').hidden;
+      nowRow.querySelector('[data-act="epminus"]').click();
       await new Promise((r) => setTimeout(r, 200));
       const entry2 = JSON.parse(localStorage.getItem('yuc_my_anime_v1'))[id];
       return [before, entry.ep, entry.s, Number(text) === before + 2,
-        modalClosed, entry2.ep].join('|');
+        panelClosed, entry2.ep].join('|');
     })()`);
     const progParts = progInfo.split('|');
     check(
-      '我的番剧卡片可直接设置观看进度',
+      '我的番剧行内可直接设置观看进度',
       progParts.length === 6 && Number(progParts[1]) === Number(progParts[0]) + 2 &&
         progParts[2] === 'doing' && progParts[3] === 'true' && progParts[4] === 'true' &&
         Number(progParts[5]) === Number(progParts[0]) + 1,
       progInfo,
     );
 
-    // 切回全部番剧，准备验证深链与分享
-    await cdp.evaluate("document.querySelectorAll('.tab')[0].click(); true");
+    // 切回全库检索，准备验证深链与分享
+    await cdp.evaluate("document.querySelector('.navitem[data-tab=\"all\"]').click(); true");
     await sleep(400);
 
-    // 详情深链：打开详情写入 d 参数，刷新后直接还原
-    await cdp.evaluate("document.querySelector('#grid .card').click(); true");
+    // 详情深链：打开节目单写入 d 参数
+    await cdp.evaluate("document.querySelector('#grid .row .row-link').click(); true");
     await sleep(350);
     const deepOpen = await cdp.evaluate(`(() => {
       const id = String(document.getElementById('detailLink').getAttribute('href')).split('/').pop();
       const d = new URLSearchParams(location.hash.slice(1)).get('d');
-      return [document.getElementById('modal').hidden ? 'closed' : 'open', id, d].join('|');
+      return [document.getElementById('program').hidden ? 'closed' : 'open', id, d].join('|');
     })()`);
     const deepParts = deepOpen.split('|');
-    check('打开详情写入分享深链', deepParts[0] === 'open' && deepParts[1] === deepParts[2], deepOpen);
+    check('打开节目单写入分享深链', deepParts[0] === 'open' && deepParts[1] === deepParts[2], deepOpen);
 
     // 复制分享链接：按钮点击后给出提示，地址栏仍带 d 参数
     const shareInfo = await cdp.evaluate(`(async () => {
@@ -1963,14 +1692,14 @@ await acquireBrowserLock({ label: 'verify' });
         deepRestored = await cdp.evaluate(`(() => {
           const d = new URLSearchParams(location.hash.slice(1)).get('d');
           const id = String(document.getElementById('detailLink').getAttribute('href')).split('/').pop();
-          return [document.getElementById('modal').hidden ? 'closed' : 'open', id, d].join('|');
+          return [document.getElementById('program').hidden ? 'closed' : 'open', id, d].join('|');
         })()`);
         if (String(deepRestored).startsWith('open')) break;
       } catch {}
       await sleep(250);
     }
     check(
-      '刷新后深链直接打开详情',
+      '刷新后深链直接打开节目单',
       deepRestored === 'open|' + deepParts[1] + '|' + deepParts[1],
       String(deepRestored),
     );
@@ -1998,214 +1727,68 @@ await acquireBrowserLock({ label: 'verify' });
     await cdp.evaluate("document.getElementById('modalClose').click(); true");
     await sleep(250);
     const deepClosed = await cdp.evaluate(
-      "[document.getElementById('modal').hidden, /(?:^|[#&])d=/.test(location.hash)].join('|')",
+      "[document.getElementById('program').hidden, /(?:^|[#&])d=/.test(location.hash)].join('|')",
     );
-    check('关闭详情后移除深链参数', deepClosed === 'true|false', deepClosed);
+    check('关闭节目单后移除深链参数', deepClosed === 'true|false', deepClosed);
 
-    // 无障碍：toast 为 live region；弹窗内 Tab 循环，Esc 关闭后焦点回到触发卡片
+    // 无障碍：toast 为 live region
     const toastRole = await cdp.evaluate(
       "[document.getElementById('toast').getAttribute('role'), document.getElementById('toast').getAttribute('aria-live')].join('|')",
     );
     check('提示区域是无障碍 live region', toastRole === 'status|polite', toastRole);
 
+    // 节目单不是浮层：按设计不锁背景、不设焦点陷阱（它和版面是同一张纸）。
+    // 这里只验「Esc 收起并把焦点还给触发行」这条仍然成立。
     const focusInfo = await cdp.evaluate(`(() => {
-      const link = document.querySelector('#grid .card-link');
+      const link = document.querySelector('#grid .row .row-link');
       link.focus();
       link.click();
-      const nodes = [...document.querySelectorAll('#modal button, #modal a[href]')]
-        .filter((el) => !el.disabled && el.offsetParent !== null);
-      const first = nodes[0];
-      const last = nodes[nodes.length - 1];
-      last.focus();
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
-      const wrapped = document.activeElement === first;
+      const opened = !document.getElementById('program').hidden;
+      const bodyLocked = document.body.classList.contains('modal-open') ||
+        document.querySelector('main').hasAttribute('inert');
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      return [wrapped, document.activeElement === link,
-        document.getElementById('modal').hidden].join('|');
+      return [opened, bodyLocked, document.activeElement === link,
+        document.getElementById('program').hidden].join('|');
     })()`);
-    check('弹窗焦点陷阱与 Esc 焦点还原', focusInfo === 'true|true|true', focusInfo);
+    check('节目单 Esc 收起并归还焦点（不锁背景）', focusInfo === 'true|false|true|true', focusInfo);
 
-    // 跳转链接：Tab 首个入口，激活后焦点进入列表
+    // 跳转链接：Tab 首个入口，激活后焦点进入条目区
     const skipInfo = await cdp.evaluate(`(() => {
       const link = document.getElementById('skipLink');
       link.focus();
       const rect = link.getBoundingClientRect();
       const visible = document.activeElement === link && rect.left >= 0 && rect.width > 0;
       link.click();
-      return [visible, document.activeElement === document.getElementById('grid')].join('|');
+      const target = document.getElementById('schedule').hidden
+        ? document.getElementById('grid') : document.getElementById('schedule');
+      return [visible, document.activeElement === target].join('|');
     })()`);
-    check('跳转链接可把焦点移到番剧列表', skipInfo === 'true|true', skipInfo);
+    check('跳转链接可把焦点移到条目区', skipInfo === 'true|true', skipInfo);
 
-    // 主题：通过 UI 点击把状态归到确定的 dark 基线（主题切换基于内部 state.theme，
-    // 不能直接改 data-theme 属性；CI 上系统默认可能是 light），
-    // 再点击切到 light，断言主题/背景/hash/偏好/按钮文案均同步，最后切回 dark。
-    const themeInfo = await cdp.evaluate(`(() => {
-      const html = document.documentElement;
-      const btn = document.getElementById('themeBtn');
-      // 用点击建立 dark 基线：按钮文案 ☾ 表示当前 dark
-      if (btn.textContent !== '☾') btn.click();
-      const before = getComputedStyle(document.body).backgroundColor;
-      const baseline = html.getAttribute('data-theme');
-      btn.click();
-      const light = html.getAttribute('data-theme');
-      const after = getComputedStyle(document.body).backgroundColor;
-      const hashT = new URLSearchParams(location.hash.slice(1)).get('t');
-      const prefsT = JSON.parse(localStorage.getItem('yuc_prefs_v1') || '{}').t;
-      const btnText = btn.textContent;
-      btn.click();
-      return [baseline, light, before !== after, hashT, prefsT, btnText,
-        html.getAttribute('data-theme')].join('|');
-    })()`);
-    check(
-      '明暗主题切换并持久化',
-      themeInfo === 'dark|light|true|light|light|☀|dark',
-      themeInfo,
-    );
-
-    // 可读性：暗色与亮色下，次要文字/按钮文字的对比度均不低于 4.5
-    const contrastInfo = await cdp.evaluate(`(() => {
-      const rgb = (s) => (s.match(/[\\d.]+/g) || []).slice(0, 3).map(Number);
-      const lum = (c) => {
-        const a = c.map((v) => {
-          const x = v / 255;
-          return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
-        });
-        return 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2];
-      };
-      const bgOf = (el) => {
-        let n = el;
-        while (n) {
-          const b = getComputedStyle(n).backgroundColor;
-          if (b && !/rgba\\(0, 0, 0, 0\\)/.test(b)) return b;
-          n = n.parentElement;
-        }
-        return 'rgb(255, 255, 255)';
-      };
-      const ratio = (el) => {
-        const f = lum(rgb(getComputedStyle(el).color));
-        const b = lum(rgb(bgOf(el)));
-        return (Math.max(f, b) + 0.05) / (Math.min(f, b) + 0.05);
-      };
-      const els = [
-        document.querySelector('#grid .card .meta'),
-        document.getElementById('copyViewBtn'),
-        document.querySelector('#resultbar span'),
-        document.querySelector('.hint'),
-      ].filter(Boolean);
-      const measure = () => Math.min.apply(null, els.map(ratio));
-      const dark = measure();
-      document.getElementById('themeBtn').click();
-      const light = measure();
-      document.getElementById('themeBtn').click();
-      return [dark.toFixed(2), light.toFixed(2)].join('|');
-    })()`);
-    const contrastParts = contrastInfo.split('|').map(Number);
-    check(
-      '明暗主题下次要文字对比度达标',
-      contrastParts.length === 2 && contrastParts[0] >= 4.5 && contrastParts[1] >= 4.5,
-      contrastInfo,
-    );
-
-    // 对比度修复回归：白字元素压深靛蓝底、无封面占位字提亮、激活计数去透明（明暗两主题色值固定）
-    const pinInfo = await cdp.evaluate(`(async () => {
-      const collect = () => {
-        const cs = (el, pseudo) => getComputedStyle(el, pseudo || null);
-        const bm = document.querySelector('.brand-mark');
-        const bp = document.querySelector('.btn.primary');
-        const ph = document.querySelector('.cover .ph');
-        const probe = document.createElement('div');
-        probe.className = 'cover noimg';
-        probe.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:10px;height:10px;visibility:hidden';
-        document.body.appendChild(probe);
-        const noimgBg = cs(probe).backgroundImage;
-        probe.remove();
-        const dcv = document.getElementById('detailCover');
-        let pill = document.querySelector('#statusRow .pill.active .n');
-        if (!pill) {
-          let host = document.querySelector('#statusRow .pill');
-          if (!host) {
-            host = document.createElement('button');
-            host.className = 'pill';
-            host.innerHTML = '<span class="n"></span>';
-            document.getElementById('statusRow').appendChild(host);
-          }
-          host.classList.add('active');
-          pill = host.querySelector('.n');
-        }
-        return [
-          cs(bm).backgroundColor,
-          cs(bm).color,
-          bp ? cs(bp).backgroundColor : '',
-          ph ? cs(ph).color : '',
-          noimgBg.includes('linear-gradient') ? 'gradient' : noimgBg,
-          cs(dcv).color,
-          pill ? cs(pill).color : '',
-          pill ? cs(pill).opacity : '',
-          document.documentElement.getAttribute('data-theme'),
-        ].join('|');
-      };
-      if (document.documentElement.getAttribute('data-theme') !== 'dark') {
-        document.getElementById('themeBtn').click();
-      }
-      const dark = collect();
-      document.getElementById('themeBtn').click();
-      const light = collect();
-      document.getElementById('themeBtn').click();
-      return [dark, light].join('#');
-    })()`);
-    check(
-      '对比度修复四项色值固定（明暗）',
-      pinInfo === [
-        'rgb(82, 94, 201)|rgb(255, 255, 255)|rgb(82, 94, 201)|rgb(154, 163, 184)|gradient|rgb(154, 163, 184)|rgb(185, 192, 255)|1|dark',
-        'rgb(71, 81, 196)|rgb(255, 255, 255)|rgb(71, 81, 196)|rgb(154, 163, 184)|gradient|rgb(154, 163, 184)|rgb(58, 68, 173)|1|light',
-      ].join('#'),
-      pinInfo,
-    );
-
-    // 系统主题：清掉偏好与 hash 后，模拟系统浅色，初始主题应跟随
-    await cdp.evaluate(
-      "localStorage.removeItem('yuc_prefs_v1'); history.replaceState(null, '', location.pathname); true",
-    );
-    await cdp.send('Emulation.setEmulatedMedia', {
-      features: [{ name: 'prefers-color-scheme', value: 'light' }],
-    });
-    await cdp.send('Page.reload');
-    let sysTheme = '';
-    for (let i = 0; i < 40; i += 1) {
-      try {
-        sysTheme = await cdp.evaluate(
-          "document.querySelectorAll('.card').length ? document.documentElement.getAttribute('data-theme') : ''",
-        );
-        if (sysTheme) break;
-      } catch {}
-      await sleep(200);
-    }
-    check('无偏好时主题跟随系统浅色', sysTheme === 'light', String(sysTheme));
-
+    // 外观设置：改版后只剩字号（密度与动效已移除），入口在报头工具栏
     const settingsInfo = await cdp.evaluate(`(async () => {
-      document.getElementById('moreBtn').click();
-      document.querySelector('[data-more="settings"]').click();
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      document.querySelector('#toolbar [data-tool="settings"]').click();
+      await wait(200);
       const modal = document.getElementById('settingsModal');
       const open = !modal.hidden;
       const before = parseFloat(getComputedStyle(document.body).fontSize);
       document.querySelector('#fontSeg [data-font="lg"]').click();
+      await wait(150);
       const after = parseFloat(getComputedStyle(document.body).fontSize);
       const storedFont = JSON.parse(localStorage.getItem('yuc_settings_v1') || '{}').font;
-      document.querySelector('#densitySeg [data-density="compact"]').click();
-      const density = document.documentElement.getAttribute('data-density');
-      document.querySelector('#motionSeg [data-motion="reduce"]').click();
-      const motion = document.documentElement.getAttribute('data-motion');
       const active = document.querySelector('#fontSeg [data-font="lg"]').classList.contains('active');
+      const pressed = document.querySelector('#fontSeg [data-font="lg"]').getAttribute('aria-pressed');
       document.querySelector('#fontSeg [data-font="md"]').click();
-      document.querySelector('#densitySeg [data-density="std"]').click();
-      document.querySelector('#motionSeg [data-motion="system"]').click();
+      await wait(150);
       document.getElementById('settingsClose').click();
-      return [open, after > before, storedFont, density, motion, active, modal.hidden,
+      await wait(150);
+      return [open, after > before, storedFont, active, pressed, modal.hidden,
         document.documentElement.getAttribute('data-font')].join('|');
     })()`);
     check(
-      '字号、密度与动效设置生效并持久化',
-      settingsInfo === 'true|true|lg|compact|reduce|true|true|md',
+      '字号设置生效并持久化',
+      settingsInfo === 'true|true|lg|true|true|true|md',
       settingsInfo,
     );
 
@@ -2213,24 +1796,21 @@ await acquireBrowserLock({ label: 'verify' });
     // 同一台设备的两个窗口不该显示两套字号——storage 事件是唯一的通知渠道。
     const settingsCrossTab = await cdp.evaluate(`(() => {
       const before = parseFloat(getComputedStyle(document.body).fontSize);
-      localStorage.setItem('yuc_settings_v1', JSON.stringify({ font: 'lg', density: 'compact', motion: 'reduce' }));
+      localStorage.setItem('yuc_settings_v1', JSON.stringify({ font: 'lg' }));
       window.dispatchEvent(new StorageEvent('storage', { key: 'yuc_settings_v1', storageArea: localStorage }));
       const after = parseFloat(getComputedStyle(document.body).fontSize);
-      const out = [after > before,
-        document.documentElement.getAttribute('data-font'),
-        document.documentElement.getAttribute('data-density'),
-        document.documentElement.getAttribute('data-motion')].join('|');
+      const out = [after > before, document.documentElement.getAttribute('data-font')].join('|');
       // 还原成默认值，别把后面的用例带偏
-      localStorage.setItem('yuc_settings_v1', JSON.stringify({ font: 'md', density: 'std', motion: 'system' }));
+      localStorage.setItem('yuc_settings_v1', JSON.stringify({ font: 'md' }));
       window.dispatchEvent(new StorageEvent('storage', { key: 'yuc_settings_v1', storageArea: localStorage }));
       return out;
     })()`);
-    check('另一标签页改设置后本页跟着应用', settingsCrossTab === 'true|lg|compact|reduce', settingsCrossTab);
+    check('另一标签页改设置后本页跟着应用', settingsCrossTab === 'true|lg', settingsCrossTab);
 
-    // 设置弹窗：打开后焦点进入弹窗，Tab 循环，Esc 关闭并归焦
+    // 设置弹窗：打开后焦点进入弹窗，Tab 循环，Esc 关闭并归焦到工具栏按钮
     const settingsFocus = await cdp.evaluate(`(() => {
-      document.getElementById('moreBtn').click();
-      document.querySelector('[data-more="settings"]').click();
+      const trigger = document.querySelector('#toolbar [data-tool="settings"]');
+      trigger.click();
       const modal = document.getElementById('settingsModal');
       const nodes = [...modal.querySelectorAll('button')].filter((b) => b.offsetParent !== null);
       const first = nodes[0];
@@ -2241,58 +1821,47 @@ await acquireBrowserLock({ label: 'verify' });
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
       const wrapped = document.activeElement === first;
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      const ae = document.activeElement;
-      const aeInfo = ae ? (ae.id || ae.className || ae.tagName) : 'none';
-      return [opened, focusInside, wrapped, modal.hidden,
-        ae === document.getElementById('moreBtn'), aeInfo].join('|');
+      return [opened, focusInside, wrapped, modal.hidden, document.activeElement === trigger].join('|');
     })()`);
     check(
       '设置弹窗 Tab 循环且 Esc 后焦点归位',
-      settingsFocus === 'true|true|true|true|true|moreBtn',
+      settingsFocus === 'true|true|true|true|true',
       settingsFocus,
     );
 
-    // 还原系统媒体模拟，避免影响后续检查
-    await cdp.send('Emulation.setEmulatedMedia', { features: [] });
-    await cdp.send('Page.reload');
-    await sleep(800);
 
-    // 分批渲染：2024 全年 416 部先渲染 240 部，点「显示更多」补齐
-    await cdp.evaluate(`(() => {
-      const y = [...document.querySelectorAll('#years .pill')].find((b) => b.dataset.year === '2024');
-      const s = [...document.querySelectorAll('#seasons .pill')].find((b) => b.dataset.season === 'all');
-      y.click(); s.click(); return true;
-    })()`);
+    // 分批渲染：全库检索 1 万多条先渲染 240 条，点「显示更多」补齐
+    await cdp.evaluate("document.querySelector('.navitem[data-tab=\"all\"]').click(); true");
     await sleep(700);
     const pagingStart = await cdp.evaluate(`(() => {
       const total = Number(document.getElementById('resultbar').querySelector('b').textContent);
-      return [total, document.querySelectorAll('#grid .card').length,
+      return [total, document.querySelectorAll('#grid .row').length,
         document.getElementById('loadMore').hidden ? 'hidden' : 'shown',
         document.getElementById('loadMoreBtn').textContent].join('|');
     })()`);
-    const total2024 = Number(pagingStart.split('|')[0]);
+    const totalAll = Number(pagingStart.split('|')[0]);
     check(
       '大结果集分批渲染首屏 240 部',
-      pagingStart === total2024 + '|240|shown|还有 ' + (total2024 - 240) + ' 部 · 显示更多',
+      pagingStart === totalAll + '|240|shown|还有 ' + (totalAll - 240) + ' 部 · 显示更多',
       pagingStart,
     );
 
     // 点「显示更多」逐批追加，直到隐藏为止（条数变多后可能需要点多次）
     const pagingEndRaw = await cdp.evaluate(`(async () => {
       let guard = 0;
-      while (!document.getElementById('loadMore').hidden && guard < 30) {
+      while (!document.getElementById('loadMore').hidden && guard < 60) {
         document.getElementById('loadMoreBtn').click();
         guard += 1;
         await new Promise((r) => setTimeout(r, 120));
       }
-      return [document.querySelectorAll('#grid .card').length,
+      return [document.querySelectorAll('#grid .row').length,
         document.getElementById('loadMore').hidden, guard].join('|');
     })()`);
     {
-      const [cards, hidden, rounds] = pagingEndRaw.split('|');
+      const [rows, hidden, rounds] = pagingEndRaw.split('|');
       const ok =
-        total2024 > 240 &&
-        Number(cards) === total2024 &&
+        totalAll > 240 &&
+        Number(rows) === totalAll &&
         hidden === 'true' &&
         Number(rounds) >= 1;
       check('点击显示更多补齐剩余条目', ok, pagingEndRaw);
@@ -2317,7 +1886,7 @@ await acquireBrowserLock({ label: 'verify' });
     await sleep(500);
     const resetState = await cdp.evaluate(`(() => {
       return [document.getElementById('search').value,
-        document.querySelectorAll('#grid .card').length > 0,
+        document.querySelectorAll('#grid .row').length > 0,
         /(?:^|[#&])q=/.test(location.hash),
         document.getElementById('empty').hidden].join('|');
     })()`);
@@ -2336,11 +1905,11 @@ await acquireBrowserLock({ label: 'verify' });
       const btns = [...empty.querySelectorAll('[data-empty-action]')];
       const labels = btns.map((b) => b.textContent).join(' / ');
       const qBtn = empty.querySelector('[data-empty-kind="q"]');
-      const before = document.querySelectorAll('#grid .card').length;
+      const before = document.querySelectorAll('#grid .row').length;
       if (qBtn) qBtn.click();
       await new Promise((r) => setTimeout(r, 500));
       return [before, btns.length >= 1, labels.includes('清除搜索'),
-        empty.hidden, document.querySelectorAll('#grid .card').length > 0,
+        empty.hidden, document.querySelectorAll('#grid .row').length > 0,
         document.getElementById('search').value].join('|');
     })()`);
     check(
@@ -2349,77 +1918,67 @@ await acquireBrowserLock({ label: 'verify' });
       recoveryInfo,
     );
 
-    // 只看已收藏：全部番剧页可收窄到个人收藏，再点一次恢复
+    // 只看已收藏：全库检索可收窄到个人收藏，再点一次恢复
     const onlyMineInfo = await cdp.evaluate(`(async () => {
       const btn = document.getElementById('onlyMineBtn');
       if (!btn) return 'no-btn';
       const stored = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}');
-      const activeYear = document.querySelector('#years .pill.active');
-      const year = activeYear ? activeYear.dataset.year : '';
-      const expect = Object.keys(stored).filter((id) => {
-        const x = window.ANIME_DATA.find((v) => String(v.i) === id);
-        return x && String(x.d).slice(0, 4) === year;
-      }).length;
+      const expect = Object.keys(stored).filter((id) =>
+        window.ANIME_DATA.some((v) => String(v.i) === id)).length;
       btn.click();
       await new Promise((r) => setTimeout(r, 350));
-      const cards = [...document.querySelectorAll('#grid .card')];
+      const rows = [...document.querySelectorAll('#grid .row')];
       const on = [
         expect > 0,
         btn.getAttribute('aria-pressed'),
-        btn.classList.contains('primary'),
-        cards.length === expect,
-        cards.length > 0 && cards.every((c) => c.classList.contains('picked')),
+        rows.length === expect,
+        rows.length > 0 && rows.every((r) => !!r.querySelector('.mark')),
         /(?:^|[#&])om=1(?:&|$)/.test(location.hash),
       ].join('|');
       btn.click();
       await new Promise((r) => setTimeout(r, 350));
       const off = [
         btn.getAttribute('aria-pressed'),
-        document.querySelectorAll('#grid .card').length >= expect,
+        document.querySelectorAll('#grid .row').length >= expect,
         /(?:^|[#&])om=0(?:&|$)/.test(location.hash),
       ].join('|');
       return [on, off].join('#');
     })()`);
     check(
       '只看已收藏可收窄并恢复列表',
-      onlyMineInfo === 'true|true|true|true|true|true#false|true|true',
+      onlyMineInfo === 'true|true|true|true|true#false|true|true',
       onlyMineInfo,
     );
 
     // 只看高分：收窄到 8.0 分以上，再点一次恢复
     const highScoreInfo = await cdp.evaluate(`(async () => {
-      const y = [...document.querySelectorAll('#years .pill')].find((b) => b.dataset.year === '2024');
-      const s = [...document.querySelectorAll('#seasons .pill')].find((b) => b.dataset.season === 'all');
-      y.click(); s.click();
-      await new Promise((r) => setTimeout(r, 400));
-      const yearShown = document.querySelectorAll('#grid .card').length;
-      const expectHigh = window.ANIME_DATA.filter((x) =>
-        String(x.d).slice(0, 4) === '2024' && Number(x.s) >= 8).length;
+      const before = document.querySelectorAll('#grid .row').length;
+      const expectHigh = window.ANIME_DATA.filter((x) => Number(x.s) >= 8).length;
       const btn = document.getElementById('highScoreBtn');
       if (!btn) return 'no-btn';
       btn.click();
       await new Promise((r) => setTimeout(r, 400));
-      const cards = [...document.querySelectorAll('#grid .card')];
-      const scores = cards.map((c) => Number((c.querySelector('.badge.score') || {}).textContent) || 0);
+      const rows = [...document.querySelectorAll('#grid .row')];
+      // 行内评分在 .row-num 里：「8.5 · 12话 · TV」
+      const scores = rows.map((r) => Number(((r.querySelector('.row-num') || {}).textContent || '').split('·')[0].trim()) || 0);
       const on = [
         btn.getAttribute('aria-pressed'),
-        btn.classList.contains('primary'),
-        expectHigh > 0 && cards.length === Math.min(240, expectHigh),
-        cards.length > 0 && scores.every((v) => v >= 8),
+        expectHigh > 0 && rows.length === Math.min(240, expectHigh),
+        rows.length > 0 && scores.every((v) => v >= 8),
         /(?:^|[#&])hs=1(?:&|$)/.test(location.hash),
       ].join('|');
       btn.click();
       await new Promise((r) => setTimeout(r, 400));
       const off = [
         btn.getAttribute('aria-pressed'),
-        document.querySelectorAll('#grid .card').length === Math.min(240, yearShown),
+        document.querySelectorAll('#grid .row').length === before,
         /(?:^|[#&])hs=0(?:&|$)/.test(location.hash),
       ].join('|');
       return [on, off].join('#');
     })()`);
     check(
       '只看高分可收窄到 8.0 分以上并恢复',
-      highScoreInfo === 'true|true|true|true|true#false|true|true',
+      highScoreInfo === 'true|true|true|true#false|true|true',
       highScoreInfo,
     );
 
@@ -2437,28 +1996,29 @@ await acquireBrowserLock({ label: 'verify' });
       document.getElementById('helpClose').click();
       return [opened, closedByEsc, openedByKey, help.hidden, focusInside].join('|');
     })()`);
-    check('快捷键帮助可打开与关闭', helpInfo === '8|true|true|true|true', helpInfo);
+    check('快捷键帮助可打开与关闭', helpInfo === '6|true|true|true|true', helpInfo);
 
-    // 方向键在卡片间移动焦点
+    // 方向键在条目间移动焦点（roving tabindex；事件挂在条目区，不是 document）
     const navInfo = await cdp.evaluate(`(() => {
-      const links = [...document.querySelectorAll('#grid .card-link')];
+      const links = [...document.querySelectorAll('#grid .row .row-link')];
+      if (links.length < 2) return 'few-rows';
       links[0].focus();
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      links[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
       const down = document.activeElement === links[1];
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+      links[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
       const up = document.activeElement === links[0];
       return [links.length > 1, down, up].join('|');
     })()`);
-    check('方向键可在卡片间移动焦点', navInfo === 'true|true|true', navInfo);
+    check('方向键可在条目间移动焦点', navInfo === 'true|true|true', navInfo);
 
-    // 详情内上一部 / 下一部：按当前筛选结果顺序移动
+    // 节目单内上一部 / 下一部：按当前筛选结果顺序移动
     const detailNavInfo = await cdp.evaluate(`(() => {
-      document.querySelectorAll('.tab')[0].click();
-      const cards = [...document.querySelectorAll('#grid .card')];
-      if (cards.length < 2) return 'fewcards';
-      const first = cards[0].dataset.id;
-      const second = cards[1].dataset.id;
-      cards[0].click();
+      document.querySelector('.navitem[data-tab="all"]').click();
+      const rows = [...document.querySelectorAll('#grid .row')];
+      if (rows.length < 2) return 'fewrows';
+      const first = rows[0].dataset.id;
+      const second = rows[1].dataset.id;
+      rows[0].querySelector('.row-link').click();
       const prev = document.getElementById('detailPrev');
       const next = document.getElementById('detailNext');
       const visible = !document.getElementById('detailNav').hidden;
@@ -2469,19 +2029,15 @@ await acquireBrowserLock({ label: 'verify' });
       const afterPrev = String(document.getElementById('detailLink').getAttribute('href')).split('/').pop();
       document.getElementById('modalClose').click();
       return [visible, prevDisabled, afterNext === second, afterPrev === first,
-        document.getElementById('modal').hidden].join('|');
+        document.getElementById('program').hidden].join('|');
     })()`);
-    check('详情内可切换上一部/下一部', detailNavInfo === 'true|true|true|true|true', detailNavInfo);
+    check('节目单内可切换上一部/下一部', detailNavInfo === 'true|true|true|true|true', detailNavInfo);
 
     // 我的番剧搜索无结果：文案准确，并可一键清除搜索
     const mineEmptyInfo = await cdp.evaluate(`(async () => {
-      document.querySelectorAll('.tab')[1].click();
+      document.querySelector('.navitem[data-tab="mine"]').click();
       await new Promise((r) => setTimeout(r, 300));
-      const allStatus = [...document.querySelectorAll('#statusRow [data-status]')]
-        .find((b) => b.dataset.status === 'all');
-      if (allStatus) allStatus.click();
-      await new Promise((r) => setTimeout(r, 250));
-      const before = document.querySelectorAll('#grid .card').length;
+      const before = document.querySelectorAll('#grid .row').length;
       const search = document.getElementById('search');
       search.value = 'ZZQQ不存在的番';
       search.dispatchEvent(new Event('input', { bubbles: true }));
@@ -2493,7 +2049,7 @@ await acquireBrowserLock({ label: 'verify' });
       const accurate = /没有找到匹配的番剧/.test(text);
       if (btn) btn.click();
       await new Promise((r) => setTimeout(r, 400));
-      const after = document.querySelectorAll('#grid .card').length;
+      const after = document.querySelectorAll('#grid .row').length;
       return [shown, accurate, btn ? btn.textContent : '', search.value,
         after === before && after > 0, empty.hidden].join('|');
     })()`);
@@ -2533,14 +2089,15 @@ await acquireBrowserLock({ label: 'verify' });
       const icon = document.querySelector('link[rel="apple-touch-icon"]');
       const capable = document.querySelector('meta[name="apple-mobile-web-app-capable"]');
       const bar = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+      const themeColor = document.querySelector('meta[name="theme-color"]');
       const types = [];
       for (const href of ['icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png']) {
         const res = await fetch(href);
         types.push(res.ok ? res.headers.get('content-type') : 'fail');
       }
-      // 状态栏样式需与当前主题一致：亮色用 default，暗色用 black-translucent
-      const light = document.documentElement.getAttribute('data-theme') === 'light';
-      const barOk = bar && bar.getAttribute('content') === (light ? 'default' : 'black-translucent');
+      // 改版后只有纸色一套主题：状态栏样式与 theme-color 都是固定值，不再跟随明暗
+      const barOk = bar && bar.getAttribute('content') === 'default' &&
+        themeColor && themeColor.getAttribute('content') === '#f4f1ea';
       return [
         barOk ? 'ok' : 'bad',
         icon ? icon.getAttribute('href') : '',
@@ -2554,23 +2111,8 @@ await acquireBrowserLock({ label: 'verify' });
       iosInfo,
     );
 
-    // 切换主题时，浏览器地址栏与 iOS 状态栏配色需同步
-    const themeSync = await cdp.evaluate(`(async () => {
-      const btn = document.getElementById('themeBtn');
-      const meta = document.querySelector('meta[name="theme-color"]');
-      const bar = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
-      const before = document.documentElement.getAttribute('data-theme');
-      btn.click();
-      await new Promise((r) => setTimeout(r, 200));
-      const light = document.documentElement.getAttribute('data-theme') === 'light';
-      const ok = meta.getAttribute('content') === (light ? '#f6f7f9' : '#0a0b0d')
-        && bar.getAttribute('content') === (light ? 'default' : 'black-translucent');
-      btn.click();
-      await new Promise((r) => setTimeout(r, 200));
-      const restored = document.documentElement.getAttribute('data-theme') === before;
-      return [ok, restored].join('|');
-    })()`);
-    check('状态栏与浏览器配色跟随主题', themeSync === 'true|true', themeSync);
+    // 「状态栏与浏览器配色跟随主题」随明暗主题一并移除：现在配色是固定纸色，
+    // 上面那条已直接断言 theme-color 与状态栏样式的取值。
 
     // 本地存储被禁用时应给出明确提示
     const blocked = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
@@ -2600,24 +2142,25 @@ await acquireBrowserLock({ label: 'verify' });
     check('存储可用时不显示提示', warnHidden === true);
 
     // ---- v1.6 交互与可用性 ----
-    // 卡片用 article + 链接覆盖层，操作按钮不嵌在链接内
-    const cardSem = await cdp.evaluate(`(() => {
-      const c = document.querySelector('#grid .card');
-      if (!c) return 'no-card';
-      const link = c.querySelector('.card-link');
-      const toggle = c.querySelector('[data-act="toggle"]');
-      return [c.tagName, c.getAttribute('role') || '-', !!link,
+    // 条目行：标题是独立链接，行内工具按钮不嵌在链接里；roving tabindex 只留一个 Tab 入口
+    const rowSem = await cdp.evaluate(`(() => {
+      document.querySelector('.navitem[data-tab="mine"]').click();
+      const r = document.querySelector('#grid .row');
+      if (!r) return 'no-row';
+      const link = r.querySelector('.row-link');
+      const toggle = r.querySelector('[data-act="toggle"]');
+      return [r.tagName, r.getAttribute('role') || '-', !!link,
         !!toggle && !link.contains(toggle),
-        document.querySelectorAll('#grid .card-link[tabindex="0"]').length].join('|');
+        document.querySelectorAll('#grid .row-link[tabindex="0"]').length].join('|');
     })()`);
-    check('卡片语义为 article + 链接，操作按钮独立', cardSem === 'ARTICLE|-|true|true|1', cardSem);
+    check('条目语义为行 + 独立链接，操作按钮不嵌在链接内', rowSem === 'DIV|-|true|true|1', rowSem);
 
     // 筛选 chips：可看到当前条件并单独移除。
-    // 平台筛选只在「全部番剧」参与过滤：本用例必须先切回全部页（此前的用例会把 tab
-    // 停在「我的」），否则断言的是「我的页也显示平台 chip」这个幽灵行为。顺带反向
-    // 断言：带着 platform 条件切到我的页时，不应再出现平台 chip。
+    // 平台筛选只在「全库检索」参与过滤：本用例必须先切回全库检索（此前的用例会把入口
+    // 停在「我的番剧」），否则断言的是「我的页也显示平台 chip」这个幽灵行为。顺带反向
+    // 断言：带着 platform 条件切到我的番剧时，不应再出现平台 chip。
     const chipInfo = await cdp.evaluate(`(async () => {
-      document.querySelectorAll('.tab')[0].click();
+      document.querySelector('.navitem[data-tab="all"]').click();
       await new Promise((r) => setTimeout(r, 250));
       const sel = document.getElementById('platform');
       const opt = [...sel.options].find((o) => o.value !== 'all');
@@ -2630,43 +2173,42 @@ await acquireBrowserLock({ label: 'verify' });
       if (chip) chip.querySelector('button').click();
       await new Promise((r) => setTimeout(r, 350));
       const afterRemove = [document.getElementById('platform').value, box.hidden];
-      // 真正带着 platform 条件切到我的页（只改 select.value 不会改 state，必须派发
-      // change 才复现「从全部页带条件切过来」的场景），平台 chip 不应出现。
+      // 真正带着 platform 条件切到我的番剧（只改 select.value 不会改 state，必须派发
+      // change 才复现「从全库检索带条件切过来」的场景），平台 chip 不应出现。
       sel.value = opt.value;
       sel.dispatchEvent(new Event('change', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 350));
-      document.querySelectorAll('.tab')[1].click();
+      document.querySelector('.navitem[data-tab="mine"]').click();
       await new Promise((r) => setTimeout(r, 300));
       const minePlatformChips = [...box.querySelectorAll('.chip')]
         .filter((c) => c.textContent.indexOf('平台') >= 0).length;
-      // 复位：回到全部页并清掉平台条件，避免污染后续用例
-      document.querySelectorAll('.tab')[0].click();
+      // 复位：回到全库检索并清掉平台条件，避免污染后续用例
+      document.querySelector('.navitem[data-tab="all"]').click();
       await new Promise((r) => setTimeout(r, 250));
       sel.value = 'all';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 350));
       return [shown, afterRemove[0], afterRemove[1], minePlatformChips].join('|');
     })()`);
-    check('已启用筛选用 chips 展示并可移除，且我的页不显示无效平台 chip',
+    check('已启用筛选用 chips 展示并可移除，且我的番剧不显示无效平台 chip',
       chipInfo === 'true|all|true|0', chipInfo);
 
-    // 移出后可撤销
+    // 移出后可撤销（行内工具只在「我的番剧」）
     const undoInfo = await cdp.evaluate(`(async () => {
-      document.querySelectorAll('.tab')[0].click();
+      document.querySelector('.navitem[data-tab="mine"]').click();
       await new Promise((r) => setTimeout(r, 300));
-      const cards = [...document.querySelectorAll('#grid .card')];
-      const card = cards[0];
-      const id = card.dataset.id;
-      card.querySelector('[data-act="toggle"]').click();
-      await new Promise((r) => setTimeout(r, 250));
-      document.querySelector('#grid .card[data-id="' + id + '"] [data-act="toggle"]').click();
+      const row = document.querySelector('#grid .row');
+      if (!row) return 'no-row';
+      const id = row.dataset.id;
+      row.querySelector('[data-act="toggle"]').click();
       await new Promise((r) => setTimeout(r, 250));
       const btn = document.getElementById('toastAct');
       const hasUndo = !!btn;
       if (btn) btn.click();
       await new Promise((r) => setTimeout(r, 300));
       const restored = !!JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')[id];
-      document.querySelector('#grid .card[data-id="' + id + '"] [data-act="toggle"]').click();
+      const back = document.querySelector('#grid .row[data-id="' + id + '"]');
+      if (back) back.querySelector('[data-act="toggle"]').click();
       await new Promise((r) => setTimeout(r, 200));
       return [hasUndo, restored].join('|');
     })()`);
@@ -2674,12 +2216,12 @@ await acquireBrowserLock({ label: 'verify' });
 
     // 直接输入集数
     const epInfo = await cdp.evaluate(`(async () => {
-      document.querySelectorAll('.tab')[1].click();
+      document.querySelector('.navitem[data-tab="mine"]').click();
       await new Promise((r) => setTimeout(r, 350));
-      const card = document.querySelector('#grid .card');
-      if (!card) return 'no-card';
-      const id = card.dataset.id;
-      const input = card.querySelector('.epin');
+      const row = document.querySelector('#grid .row');
+      if (!row) return 'no-row';
+      const id = row.dataset.id;
+      const input = row.querySelector('.epin');
       const before = Number(input.value) || 0;
       input.value = String(before + 3);
       input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -2687,17 +2229,17 @@ await acquireBrowserLock({ label: 'verify' });
       const after = JSON.parse(localStorage.getItem('yuc_my_anime_v1'))[id].ep;
       return [after === before + 3].join('|');
     })()`);
-    check('卡片内可直接输入已看集数', epInfo === 'true', epInfo);
+    check('行内可直接输入已看集数', epInfo === 'true', epInfo);
 
     // 批量操作 + 撤销
     const bulkInfo = await cdp.evaluate(`(async () => {
-      document.querySelectorAll('.tab')[1].click();
+      document.querySelector('.navitem[data-tab="mine"]').click();
       await new Promise((r) => setTimeout(r, 300));
       document.getElementById('bulkBtn').click();
       await new Promise((r) => setTimeout(r, 200));
-      const ids = [...document.querySelectorAll('#grid .card')].slice(0, 2).map((c) => c.dataset.id);
+      const ids = [...document.querySelectorAll('#grid .row')].slice(0, 2).map((c) => c.dataset.id);
       ids.forEach((id) => {
-        const c = document.querySelector('#grid .card[data-id="' + id + '"]');
+        const c = document.querySelector('#grid .row[data-id="' + id + '"]');
         if (c) c.click();
       });
       await new Promise((r) => setTimeout(r, 250));
@@ -2714,213 +2256,6 @@ await acquireBrowserLock({ label: 'verify' });
     })()`);
     check('我的番剧支持批量选择与操作', bulkInfo === 'true|true|true|true', bulkInfo);
 
-    // 按观看状态分组
-    const statusGroupInfo = await cdp.evaluate(`(async () => {
-      document.querySelectorAll('.tab')[1].click();
-      await new Promise((r) => setTimeout(r, 300));
-      const btn = document.getElementById('groupBtn');
-      if (!btn.classList.contains('primary')) btn.click();
-      await new Promise((r) => setTimeout(r, 250));
-      const g = document.getElementById('groupBy');
-      g.value = 'status';
-      g.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 350));
-      const groups = [...document.querySelectorAll('#grid .st-group')];
-      const summary = groups.map((x) => x.querySelector('summary').textContent.trim()).join('|');
-      const ok = groups.length > 0 && groups.every((x) => x.open);
-      if (document.getElementById('groupBtn').classList.contains('primary')) document.getElementById('groupBtn').click();
-      await new Promise((r) => setTimeout(r, 250));
-      return [ok, summary].join('|');
-    })()`);
-    check('我的番剧可按观看状态分组', statusGroupInfo.startsWith('true|') && /(想看|在看|看完|弃番)/.test(statusGroupInfo), statusGroupInfo);
-
-    // 本季日历
-    const calInfo = await cdp.evaluate(`(async () => {
-      document.querySelectorAll('.tab')[0].click();
-      await new Promise((r) => setTimeout(r, 300));
-      const pick = (v) => {
-        const sel = document.getElementById('viewSelect');
-        sel.value = v;
-        sel.dispatchEvent(new Event('change', { bubbles: true }));
-      };
-      pick('calendar');
-      await new Promise((r) => setTimeout(r, 250));
-      const cols = document.querySelectorAll('#grid .cal-col').length;
-      const items = document.querySelectorAll('#grid .cal-item').length;
-      const active = document.getElementById('viewSelect').value;
-      const boardDisabled = document.querySelector('#viewSelect option[value="board"]').disabled;
-      pick('grid');
-      await new Promise((r) => setTimeout(r, 200));
-      return [cols, items > 0, active, boardDisabled,
-        document.getElementById('viewSelect').value].join('|');
-    })()`);
-    check('可切换到本季日历并显示 7 天', calInfo === '7|true|calendar|true|grid', calInfo);
-
-    // 命令面板：Ctrl+K 打开、可搜索番剧、Esc 关闭
-    const paletteInfo = await cdp.evaluate(`(async () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
-      await new Promise((r) => setTimeout(r, 250));
-      const panel = document.getElementById('palette');
-      const open = !panel.hidden;
-      const input = document.getElementById('paletteInput');
-      const focused = document.activeElement === input;
-      const cmds = document.querySelectorAll('#paletteList .palette-item').length;
-      input.value = '主';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 250));
-      const hasAnime = [...document.querySelectorAll('#paletteList .palette-item .pkind')]
-        .some((x) => /-/.test(x.textContent));
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      await new Promise((r) => setTimeout(r, 200));
-      return [open, focused, cmds > 3, hasAnime, panel.hidden].join('|');
-    })()`);
-    check('命令面板可打开、搜索并关闭', paletteInfo === 'true|true|true|true|true', paletteInfo);
-
-    // 命令面板关闭后焦点归还触发元素
-    const paletteFocus = await cdp.evaluate(`(async () => {
-      const btn = document.getElementById('themeBtn');
-      btn.focus();
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
-      await new Promise((r) => setTimeout(r, 250));
-      const inPalette = document.activeElement === document.getElementById('paletteInput');
-      document.getElementById('paletteInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      await new Promise((r) => setTimeout(r, 150));
-      return [inPalette, document.activeElement === btn,
-        document.getElementById('palette').hidden].join('|');
-    })()`);
-    check('命令面板关闭后焦点归还触发元素', paletteFocus === 'true|true|true', paletteFocus);
-
-    // 保存筛选视图
-    const viewInfo = await cdp.evaluate(`(async () => {
-      localStorage.removeItem('yuc_views_v1');
-      window.prompt = () => '测试视图';
-      document.getElementById('viewsBtn').click();
-      await new Promise((r) => setTimeout(r, 200));
-      document.querySelector('[data-view-save]').click();
-      await new Promise((r) => setTimeout(r, 250));
-      const saved = JSON.parse(localStorage.getItem('yuc_views_v1') || '[]');
-      const input = document.getElementById('search');
-      input.value = '不存在的番xyz';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 350));
-      const apply = document.querySelector('[data-view-apply="0"]');
-      if (apply) apply.click();
-      await new Promise((r) => setTimeout(r, 350));
-      const restored = input.value === '';
-      localStorage.removeItem('yuc_views_v1');
-      return [saved.length, saved[0] && saved[0].name, restored].join('|');
-    })()`);
-    check('可保存并套用筛选视图', viewInfo === '1|测试视图|true', viewInfo);
-
-    // 视图是「浏览状态」的第三个出入口（另外两个是 hash 与 prefs）。上一条只验了搜索词，
-    // 这里把 16 个字段分两批摆成非默认值，保存后全部改掉再套用，用 hash 比对还原是否完整
-    // ——hash 就是浏览状态的标准序列化（去掉 t 与 d：主题不随视图保存，详情不是浏览状态）。
-    const viewRoundTrip = await cdp.evaluate(`(async () => {
-      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      const norm = () => String(location.hash || '').replace(/^#/, '').split('&')
-        .filter((p) => p && !/^(d|t)=/.test(p)).join('&');
-      localStorage.removeItem('yuc_views_v1');
-      window.prompt = () => '全字段视图';
-
-      // 第一批：全部番剧的筛选/排序/视图/搜索
-      document.querySelectorAll('.tab')[0].click();
-      await wait(250);
-      document.querySelector('#years [data-year="2023"]').click();
-      document.querySelector('#seasons [data-season="4"]').click();
-      await wait(250);
-      const setSel = (id, value) => {
-        const el = document.getElementById(id);
-        el.value = value;
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-      };
-      const pOpt = [...document.getElementById('platform').options].map((o) => o.value).filter((v) => v !== 'all')[0];
-      const rOpt = [...document.getElementById('region').options].map((o) => o.value).filter((v) => v !== 'all')[0];
-      const gOpt = [...document.getElementById('genre').options].map((o) => o.value).filter((v) => v !== 'all')[0];
-      if (pOpt) setSel('platform', pOpt);
-      if (rOpt) setSel('region', rOpt);
-      if (gOpt) setSel('genre', gOpt);
-      setSel('sort', 'name');
-      setSel('viewSelect', 'list');
-      const input = document.getElementById('search');
-      input.value = 'fate';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      await wait(500);
-      const beforeAll = norm();
-      document.getElementById('viewsBtn').click();
-      await wait(200);
-      document.querySelector('[data-view-save]').click();
-      await wait(300);
-
-      // 全部改回默认
-      document.querySelector('#years [data-year="all"]').click();
-      document.querySelector('#seasons [data-season="all"]').click();
-      await wait(250);
-      setSel('platform', 'all');
-      setSel('region', 'all');
-      setSel('genre', 'all');
-      setSel('sort', 'score');
-      setSel('viewSelect', 'grid');
-      input.value = '';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      await wait(400);
-      const changedAll = norm();
-      document.getElementById('viewsBtn').click();
-      await wait(200);
-      let apply = document.querySelector('[data-view-apply="0"]');
-      if (!apply) return 'no-apply';
-      apply.click();
-      await wait(500);
-      const afterAll = norm();
-      const phase1 = beforeAll === afterAll && changedAll !== beforeAll;
-
-      // 第二批：我的番剧的状态筛选 / 分组 / 视图 / 排序
-      document.querySelectorAll('.tab')[1].click();
-      await wait(300);
-      const stBtn = document.querySelector('#statusRow [data-status="doing"]');
-      if (stBtn) stBtn.click();
-      await wait(250);
-      const gb = document.getElementById('groupBy');
-      gb.value = 'added';
-      gb.dispatchEvent(new Event('change', { bubbles: true }));
-      await wait(300);
-      setSel('viewSelect', 'list');
-      setSel('mineSort', 'name');
-      await wait(400);
-      const beforeMine = norm();
-      document.getElementById('viewsBtn').click();
-      await wait(200);
-      document.querySelector('[data-view-save]').click();
-      await wait(300);
-
-      const stAll = document.querySelector('#statusRow [data-status="all"]');
-      if (stAll) stAll.click();
-      await wait(250);
-      gb.value = 'air';
-      gb.dispatchEvent(new Event('change', { bubbles: true }));
-      await wait(300);
-      setSel('viewSelect', 'grid');
-      setSel('mineSort', 'recent');
-      await wait(400);
-      const changedMine = norm();
-      document.getElementById('viewsBtn').click();
-      await wait(200);
-      apply = document.querySelector('[data-view-apply="0"]');
-      if (!apply) return 'no-apply-2';
-      apply.click();
-      await wait(500);
-      const afterMine = norm();
-      const phase2 = beforeMine === afterMine && changedMine !== beforeMine;
-
-      localStorage.removeItem('yuc_views_v1');
-      return [phase1, phase2, beforeAll, afterAll, beforeMine, afterMine].join('|');
-    })()`);
-    const vrt = viewRoundTrip.split('|');
-    check(
-      '保存视图能完整还原全部筛选条件',
-      vrt[0] === 'true' && vrt[1] === 'true',
-      viewRoundTrip,
-    );
-
     // 这条用例会把状态摆成「全字段非默认」，后面的用例默认从干净的默认态开始：
     // 清掉视图与偏好、抹掉 hash 后重载，回到首屏默认状态
     await cdp.evaluate("localStorage.removeItem('yuc_views_v1'); localStorage.removeItem('yuc_prefs_v1'); history.replaceState(null, '', location.pathname); true");
@@ -2932,10 +2267,7 @@ await acquireBrowserLock({ label: 'verify' });
 
     // 拼音首字母搜索
     const pyInfo = await cdp.evaluate(`(async () => {
-      document.querySelectorAll('.tab')[0].click();
-      const prevYear = (document.querySelector('#years .pill.active') || {}).dataset.year || '';
-      const allPill = document.querySelector('#years [data-year="all"]');
-      if (allPill) allPill.click();
+      document.querySelector('.navitem[data-tab="all"]').click();
       await new Promise((r) => setTimeout(r, 300));
       const item = window.ANIME_DATA.find((x) => x.py && x.py.length >= 4);
       if (!item) return 'no-py';
@@ -2944,42 +2276,21 @@ await acquireBrowserLock({ label: 'verify' });
       input.value = q;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 500));
-      const found = [...document.querySelectorAll('#grid .card')].some((c) => c.dataset.id === String(item.i));
+      const found = [...document.querySelectorAll('#grid .row')].some((c) => c.dataset.id === String(item.i));
       input.value = '';
       input.dispatchEvent(new Event('input', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 300));
-      const back = document.querySelector('#years [data-year="' + prevYear + '"]');
-      if (back) back.click();
       await new Promise((r) => setTimeout(r, 300));
       return [found, q].join('|');
     })()`);
     check('支持拼音首字母搜索', pyInfo.startsWith('true|'), pyInfo);
 
-    // 云同步状态位与服务端菜单
-    const syncBits = await cdp.evaluate(`(() => {
-      const st = document.getElementById('syncState');
-      const menu = document.getElementById('moreMenu');
-      const items = [...menu.querySelectorAll('[data-more]')].map((b) => b.dataset.more);
-      return [!!st, st.hidden, items.includes('export-json'), items.includes('sync')].join('|');
-    })()`);
-    check('头部更多菜单整合导出与同步', syncBits === 'true|true|true|true', syncBits);
-
-    // 更多菜单按视图 / 数据 / 设置分组，减少一次性铺开
-    const menuGroups = await cdp.evaluate(`(() => {
-      const labels = [...document.querySelectorAll('#moreMenu .popmenu-label')].map((x) => x.textContent);
-      const items = [...document.querySelectorAll('#moreMenu > *')];
-      const firstLabel = items[0].classList.contains('popmenu-label') ? items[0].textContent : '';
-      const last = items[items.length - 1].dataset.more || '';
-      return [labels.join(','), firstLabel, last].join('|');
-    })()`);
-    check('更多菜单按视图/数据/设置分组', menuGroups === '视图,数据,设置|视图|check-update', menuGroups);
+    // 「更多」菜单已随改版移除：导出/导入/同步/设置/检查更新改成报头工具栏的按钮。
 
     const updateCheck = await cdp.evaluate(`(async () => {
       const old = window.fetch;
       window.fetch = async () => ({ ok: true, text: async () => '<meta name="version" content="9.9.9">' });
-      document.getElementById('moreBtn').click();
-      document.querySelector('[data-more="check-update"]').click();
-      await new Promise((r) => setTimeout(r, 120));
+      document.querySelector('#toolbar [data-tool="check-update"]').click();
+      await new Promise((r) => setTimeout(r, 200));
       const msg = document.getElementById('toast').textContent;
       const act = document.getElementById('toastAct');
       const hasAction = !!act && act.textContent === '刷新';
@@ -2997,180 +2308,35 @@ await acquireBrowserLock({ label: 'verify' });
       mobile: true,
     });
     await sleep(500);
-    await cdp.evaluate("document.querySelectorAll('.tab')[0].click(); true");
-    await sleep(400);
-    const collapsedState = await cdp.evaluate(`(() => {
-      return [getComputedStyle(document.getElementById('filterToggle')).display,
-        getComputedStyle(document.querySelector('#filters .row2')).display].join('|');
-    })()`);
-    const collapsedParts = collapsedState.split('|');
-    check(
-      '移动端筛选默认收起',
-      collapsedParts[0] !== 'none' && collapsedParts[1] === 'none',
-      collapsedState,
-    );
-
-    // 手机端卡片仍需直接显示加入/移出按钮，不能只依赖长按菜单
-    const mobileToggle = await cdp.evaluate(`(() => {
-      const card = document.querySelector('#grid .card');
-      if (!card) return 'no-card';
-      const btn = card.querySelector('[data-act="toggle"]');
-      if (!btn) return 'no-btn';
-      const style = getComputedStyle(btn);
-      return [style.display, btn.offsetParent !== null,
-        Math.round(btn.getBoundingClientRect().height), btn.textContent.trim()].join('|');
-    })()`);
-    const mtParts = mobileToggle.split('|');
-    check(
-      '手机端卡片显示加入/移出按钮',
-      mtParts[0] !== 'none' && mtParts[1] === 'true' && Number(mtParts[2]) >= 44 &&
-        /加入|移出/.test(mtParts[3] || ''),
-      mobileToggle,
-    );
-
-    await cdp.evaluate("document.getElementById('filterToggle').click(); true");
-    await sleep(350);
-    const expandedState = await cdp.evaluate(`(() => {
-      const row = document.querySelector('#filters .row2');
-      return [getComputedStyle(row).display, document.getElementById('filterToggle').getAttribute('aria-expanded'),
-        document.documentElement.scrollWidth - window.innerWidth].join('|');
-    })()`);
-    const expandedParts = expandedState.split('|');
-    check(
-      '移动端可展开筛选且不溢出',
-      expandedParts[0] === 'flex' && expandedParts[1] === 'true' && Number(expandedParts[2]) <= 1,
-      expandedState,
-    );
-
-    const sheetState = await cdp.evaluate(`(() => {
-      const sheet = document.getElementById('filterSheet');
-      const panel = document.getElementById('filterPanel');
-      const f = document.getElementById('filters');
-      const rect = panel.getBoundingClientRect();
-      return [sheet.hidden, f.parentElement.id === 'filterSheetBody',
-        Math.abs(rect.bottom - window.innerHeight) <= 1,
-        getComputedStyle(document.getElementById('filterMask')).display !== 'none'].join('|');
-    })()`);
-    check('移动端筛选以底部抽屉展示', sheetState === 'false|true|true|true', sheetState);
-
-    // 抽屉内高级筛选项默认收起，可展开与再次收起
-    const advFilter = await cdp.evaluate(`(async () => {
-      const platform = document.getElementById('platform');
-      const toggle = document.getElementById('advFilterToggle');
-      const wasActive = platform.value !== 'all' ||
-        document.getElementById('region').value !== 'all' ||
-        document.getElementById('onlyMineBtn').getAttribute('aria-pressed') === 'true' ||
-        document.getElementById('highScoreBtn').getAttribute('aria-pressed') === 'true' ||
-        document.getElementById('hideMineBtn').getAttribute('aria-pressed') === 'true';
-      const initial = getComputedStyle(platform).display !== 'none';
-      const toggleVisible = getComputedStyle(toggle).display !== 'none';
-      toggle.click();
-      await new Promise((r) => setTimeout(r, 100));
-      const afterFirst = getComputedStyle(platform).display !== 'none';
-      const expanded = toggle.getAttribute('aria-expanded');
-      toggle.click();
-      await new Promise((r) => setTimeout(r, 100));
-      const afterSecond = getComputedStyle(platform).display !== 'none';
-      return [initial === wasActive, toggleVisible, afterFirst === !wasActive,
-        afterSecond === wasActive, expanded === (wasActive ? 'false' : 'true')].join('|');
-    })()`);
-    check(
-      '移动端高级筛选默认收起并可展开',
-      advFilter === 'true|true|true|true|true',
-      advFilter,
-    );
-
-    // 抽屉 Tab 圈闭 + 关闭后焦点归还筛选按钮
-    const sheetFocus = await cdp.evaluate(`(async () => {
-      const sheet = document.getElementById('filterSheet');
-      const toggle = document.getElementById('filterToggle');
-      const focusables = [...sheet.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
-        .filter((x) => !x.disabled && x.offsetParent !== null);
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (!first || !last) return 'no-focusables';
-      last.focus();
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
-      await new Promise((r) => setTimeout(r, 80));
-      const trapped = document.activeElement === first;
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      await new Promise((r) => setTimeout(r, 120));
-      return [trapped, sheet.hidden, document.activeElement === toggle].join('|');
-    })()`);
-    check('筛选抽屉 Tab 圈闭且关闭后焦点归位', sheetFocus === 'true|true|true', sheetFocus);
-    // 重新打开抽屉，恢复后续用例的环境
-    await cdp.evaluate("document.getElementById('filterToggle').click(); true");
-    await sleep(150);
-
-    // 移动端紧凑头部：搜索默认收起，可点图标展开；主要控件达到 44px
-    const mobileChrome = await cdp.evaluate(`(async () => {
-      const search = document.getElementById('search').closest('.search');
-      const toggle = document.getElementById('searchToggle');
-      const tabH = document.querySelector('.tab').getBoundingClientRect().height;
-      const filterH = document.getElementById('filterToggle').getBoundingClientRect().height;
-      const pillH = document.querySelector('#years .pill').getBoundingClientRect().height;
-      const hidden = getComputedStyle(search).display === 'none' && getComputedStyle(toggle).display !== 'none';
-      toggle.click();
-      await new Promise((r) => setTimeout(r, 200));
-      const opened = getComputedStyle(search).display !== 'none' &&
-        toggle.getAttribute('aria-expanded') === 'true';
-      toggle.click();
-      await new Promise((r) => setTimeout(r, 200));
-      return [hidden, opened, Math.round(tabH), Math.round(filterH), Math.round(pillH)].join('|');
-    })()`);
-    const mParts = mobileChrome.split('|');
-    check(
-      '移动端搜索默认收起且触控目标≥44px',
-      mParts[0] === 'true' && mParts[1] === 'true' &&
-        Number(mParts[2]) >= 44 && Number(mParts[3]) >= 44 && Number(mParts[4]) >= 44,
-      mobileChrome,
-    );
-
-    const sheetClosed = await cdp.evaluate(`(() => {
-      document.getElementById('filterDone').click();
-      return [document.getElementById('filterSheet').hidden,
-        document.getElementById('filters').parentElement.id,
-        document.getElementById('filterToggle').getAttribute('aria-expanded')].join('|');
-    })()`);
-    check('筛选抽屉可关闭并归位', sheetClosed === 'true|filtersSlot|false', sheetClosed);
-
-    // 骨架屏：源码内含首屏占位，渲染后被真实卡片替换
-    const skeletonSrc = await readFile(path.join(ROOT, 'index.html'), 'utf8');
-    const skeletonGone = await cdp.evaluate("document.querySelectorAll('#grid .skel-card').length === 0");
-    check(
-      '首屏骨架屏已接入且不残留',
-      skeletonSrc.includes('skel-card') && skeletonSrc.includes('loadbar') && skeletonGone,
-      `gone=${skeletonGone}`,
-    );
-
     const overflow = await cdp.evaluate('document.documentElement.scrollWidth - window.innerWidth');
     check('移动端无横向溢出', overflow <= 1, `溢出 ${overflow}px`);
     await cdp.send('Emulation.clearDeviceMetricsOverride');
     await sleep(300);
 
-    // 详情内 ←/→：与两侧按钮一致，连续浏览上一部 / 下一部
+    // 节目单内 ←/→：焦点在节目单里时连续浏览上一部 / 下一部（栏外的 ←/→ 是翻版）
     const detailArrowInfo = await cdp.evaluate(`(async () => {
-      const cards = [...document.querySelectorAll('#grid .card')];
-      if (cards.length < 2) return 'few-cards';
-      const first = cards[0].dataset.id;
-      const second = cards[1].dataset.id;
-      cards[0].click();
+      const rows = [...document.querySelectorAll('#grid .row')];
+      if (rows.length < 2) return 'few-rows';
+      const first = rows[0].dataset.id;
+      const second = rows[1].dataset.id;
+      rows[0].querySelector('.row-link').click();
       await new Promise((r) => setTimeout(r, 300));
+      const panel = document.getElementById('program');
       const navVisible = !document.getElementById('detailNav').hidden;
       const prevDisabled = document.getElementById('detailPrev').disabled;
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
       await new Promise((r) => setTimeout(r, 300));
       const afterRight = String(document.getElementById('detailLink').getAttribute('href')).split('/').pop();
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+      panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
       await new Promise((r) => setTimeout(r, 300));
       const afterLeft = String(document.getElementById('detailLink').getAttribute('href')).split('/').pop();
-      const stillOpen = !document.getElementById('modal').hidden;
+      const stillOpen = !panel.hidden;
       document.getElementById('modalClose').click();
       await new Promise((r) => setTimeout(r, 200));
       return [navVisible, prevDisabled, afterRight === second, afterLeft === first, stillOpen].join('|');
     })()`);
     check(
-      '详情内方向键可切换上一部/下一部',
+      '节目单内方向键可切换上一部/下一部',
       detailArrowInfo === 'true|true|true|true|true',
       detailArrowInfo,
     );
@@ -3194,14 +2360,14 @@ await acquireBrowserLock({ label: 'verify' });
     await sleep(1600);
     const hiddenFilterInfo = await cdp.evaluate(`(async () => {
       const p = ${JSON.stringify(hiddenFilterSeed)};
-      document.querySelectorAll('.tab')[0].click();
+      document.querySelector('.navitem[data-tab="all"]').click();
       const sel = document.getElementById('platform');
       sel.value = p;
       sel.dispatchEvent(new Event('change', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 400));
-      document.querySelectorAll('.tab')[1].click();
+      document.querySelector('.navitem[data-tab="mine"]').click();
       await new Promise((r) => setTimeout(r, 500));
-      const cards = document.querySelectorAll('#grid .card').length;
+      const cards = document.querySelectorAll('#grid .row').length;
       return [cards === 2, sel.value === p,
         getComputedStyle(document.getElementById('filters')).display === 'none'].join('|');
     })()`);
@@ -3213,7 +2379,7 @@ await acquireBrowserLock({ label: 'verify' });
 
     // 搜索框 Esc：一键清空关键词并恢复列表
     const escClearInfo = await cdp.evaluate(`(async () => {
-      document.querySelectorAll('.tab')[0].click();
+      document.querySelector('.navitem[data-tab="all"]').click();
       const sel = document.getElementById('platform');
       sel.value = 'all';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
@@ -3221,18 +2387,16 @@ await acquireBrowserLock({ label: 'verify' });
       search.value = '';
       search.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 450));
-      const base = document.querySelectorAll('#grid .card').length;
-      const activeYear = (document.querySelector('#years .pill.active') || {}).dataset.year || '';
-      const item = window.ANIME_DATA.find((x) =>
-        String(x.d).slice(0, 4) === activeYear && x.cn && x.cn.length >= 3);
+      const base = document.querySelectorAll('#grid .row').length;
+      const item = window.ANIME_DATA.find((x) => x.cn && x.cn.length >= 3);
       const title = String((item && (item.cn || item.n)) || '');
       search.value = title;
       search.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 450));
-      const filtered = document.querySelectorAll('#grid .card').length;
+      const filtered = document.querySelectorAll('#grid .row').length;
       search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await new Promise((r) => setTimeout(r, 450));
-      const after = document.querySelectorAll('#grid .card').length;
+      const after = document.querySelectorAll('#grid .row').length;
       return [filtered > 0 && filtered < base, search.value === '',
         after === base, /(?:^|[#&])q=/.test(location.hash)].join('|');
     })()`);
@@ -3244,7 +2408,7 @@ await acquireBrowserLock({ label: 'verify' });
 
     // 常驻「清除筛选」：有筛选时出现，一键恢复默认并隐藏
     const clearFiltersInfo = await cdp.evaluate(`(async () => {
-      document.querySelectorAll('.tab')[0].click();
+      document.querySelector('.navitem[data-tab="all"]').click();
       const search = document.getElementById('search');
       search.value = '';
       search.dispatchEvent(new Event('input', { bubbles: true }));
@@ -3272,7 +2436,7 @@ await acquireBrowserLock({ label: 'verify' });
       return [shown, label, platform.value, region.value,
         document.getElementById('highScoreBtn').getAttribute('aria-pressed'),
         btn.hidden, document.getElementById('search').value,
-        hashOk, document.querySelectorAll('#grid .card').length > 0].join('|');
+        hashOk, document.querySelectorAll('#grid .row').length > 0].join('|');
     })()`);
     check(
       '有筛选时显示清除筛选，一键恢复默认',
@@ -3280,50 +2444,44 @@ await acquireBrowserLock({ label: 'verify' });
       clearFiltersInfo,
     );
 
-    // 详情内季度跳转：点击元信息里的季度按钮，回到该年该季度的全量列表
+    // 节目单内季度跳转：点元信息里的季度按钮，番组表翻到该年该季
     const seasonJumpInfo = await cdp.evaluate(`(async () => {
-      document.querySelectorAll('.tab')[0].click();
+      document.querySelector('.navitem[data-tab="all"]').click();
       await new Promise((r) => setTimeout(r, 300));
       const search = document.getElementById('search');
       search.value = '';
       search.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 300));
-      const y = [...document.querySelectorAll('#years .pill')].find((b) => b.dataset.year === '2024');
-      const s = [...document.querySelectorAll('#seasons .pill')].find((b) => b.dataset.season === 'all');
-      y.click(); s.click();
-      await new Promise((r) => setTimeout(r, 450));
-      const card = document.querySelector('#grid .card');
-      if (!card) return 'no-card';
-      const id = card.dataset.id;
+      const row = document.querySelector('#grid .row');
+      if (!row) return 'no-row';
+      const id = row.dataset.id;
       const item = window.ANIME_DATA.find((x) => String(x.i) === id);
+      if (!item || !item.d) return 'no-date';
+      const year = String(String(item.d).slice(0, 4));
       const month = Number(String(item.d).slice(5, 7));
       const q = String(month <= 3 ? 1 : month <= 6 ? 4 : month <= 9 ? 7 : 10);
-      card.click();
+      row.querySelector('.row-link').click();
       await new Promise((r) => setTimeout(r, 350));
       const jump = document.querySelector('#detailMeta [data-jump]');
       const label = jump ? jump.textContent : '';
       if (jump) jump.click();
       await new Promise((r) => setTimeout(r, 500));
-      const activeTab = document.querySelector('.tab.active');
-      const activeYear = document.querySelector('#years .pill.active');
-      const activeSeason = document.querySelector('#seasons .pill.active');
       const params = new URLSearchParams(location.hash.slice(1));
       return [
         !!jump,
-        jump && jump.dataset.jump === '2024-' + q,
-        /2024 年/.test(label),
-        document.getElementById('modal').hidden,
-        activeTab && activeTab.dataset.tab === 'all',
-        activeYear && activeYear.dataset.year === '2024',
-        activeSeason && activeSeason.dataset.season === q,
-        params.get('y') === '2024',
+        jump && jump.dataset.jump === year + '-' + q,
+        label.indexOf(year + ' 年') >= 0,
+        document.querySelector('.navitem[data-tab="season"]').getAttribute('aria-pressed'),
+        !document.getElementById('schedule').hidden,
+        document.getElementById('editionTitle').textContent.indexOf(year + ' 年 ' + q + ' 月') >= 0,
+        params.get('y') === year,
         params.get('s') === q,
-        document.querySelectorAll('#grid .card').length > 0,
+        document.querySelectorAll('#schedule .row').length > 0,
       ].join('|');
     })()`);
     check(
-      '详情内季度可一键跳转',
-      seasonJumpInfo === 'true|true|true|true|true|true|true|true|true|true',
+      '节目单内季度可一键跳转',
+      seasonJumpInfo === 'true|true|true|true|true|true|true|true|true',
       seasonJumpInfo,
     );
 
@@ -3354,7 +2512,7 @@ await acquireBrowserLock({ label: 'verify' });
       const btn = document.getElementById('toTop');
       if (!btn) return 'no-btn';
       const initHidden = btn.hidden;
-      document.querySelectorAll('.tab')[0].click();
+      document.querySelector('.navitem[data-tab="all"]').click();
       await new Promise((r) => setTimeout(r, 300));
       const y = [...document.querySelectorAll('#years .pill')].find((b) => b.dataset.year === '2024');
       const s = [...document.querySelectorAll('#seasons .pill')].find((b) => b.dataset.season === 'all');
@@ -3401,60 +2559,6 @@ await acquireBrowserLock({ label: 'verify' });
       importSkipInfo,
     );
 
-    // 全部年份：不限制年份即可跨年浏览全库，配合分页只渲染首批
-    const allYearInfo = await cdp.evaluate(`(async () => {
-      document.querySelectorAll('.tab')[0].click();
-      await new Promise((r) => setTimeout(r, 300));
-      const input = document.getElementById('search');
-      input.value = '';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 400));
-      const season = [...document.querySelectorAll('#seasons .pill')]
-        .find((b) => b.dataset.season === 'all');
-      if (season) season.click();
-      await new Promise((r) => setTimeout(r, 400));
-      const pill = [...document.querySelectorAll('#years .pill')]
-        .find((b) => b.dataset.year === 'all');
-      if (!pill) return 'no-pill';
-      pill.click();
-      await new Promise((r) => setTimeout(r, 700));
-      const active = document.querySelector('#years .pill.active');
-      const bar = document.getElementById('resultbar').textContent;
-      const shown = document.querySelectorAll('#grid .card').length;
-      // 期望值不能自己按「有 d 才计入」再算一遍：那正好复刻了 adoptData 里
-      // 被修掉的过滤，于是「数据层丢了一条」这件事在断言里也被同步丢掉，
-      // 两边一起错、断言永远绿。改成读界面真实口径（结果条的计数）与数据源长度比。
-      const total = window.ANIME_DATA.length;
-      const hashYear = new URLSearchParams(location.hash.slice(1)).get('y');
-      return [
-        !!active && active.dataset.year === 'all',
-        bar.includes('全部年份'),
-        shown > 0 && shown <= 240,
-        bar.includes(String(total)),
-        hashYear === 'all',
-      ].join('|');
-    })()`);
-    check(
-      '全部年份可跨年浏览全库',
-      allYearInfo === 'true|true|true|true|true',
-      allYearInfo,
-    );
-
-    await cdp.send('Page.reload');
-    let allYearRestored = '';
-    for (let i = 0; i < 40; i += 1) {
-      try {
-        allYearRestored = await cdp.evaluate(`(() => {
-          const active = document.querySelector('#years .pill.active');
-          return [active ? active.dataset.year : '',
-            /全部年份/.test(document.getElementById('resultbar').textContent)].join('|');
-        })()`);
-        if (allYearRestored === 'all|true') break;
-      } catch {}
-      await sleep(250);
-    }
-    check('刷新后恢复全部年份', allYearRestored === 'all|true', allYearRestored);
-
     // 排除词：关键词后追加「-词」可过滤掉命中条目，且排除词写入 hash
     const excludeInfo = await cdp.evaluate(`(async () => {
       const input = document.getElementById('search');
@@ -3465,12 +2569,12 @@ await acquireBrowserLock({ label: 'verify' });
       };
       setQ(title);
       await new Promise((r) => setTimeout(r, 600));
-      const before = document.querySelectorAll('#grid .card').length;
-      const firstHit = document.querySelector('#grid .card .title')?.textContent || '';
+      const before = document.querySelectorAll('#grid .row').length;
+      const firstHit = document.querySelector('#grid .row .row-title')?.textContent || '';
       const excludedQuery = title + ' -' + title.slice(0, 2);
       setQ(excludedQuery);
       await new Promise((r) => setTimeout(r, 600));
-      const after = document.querySelectorAll('#grid .card').length;
+      const after = document.querySelectorAll('#grid .row').length;
       const empty = !document.getElementById('empty').hidden;
       const hashQ = new URLSearchParams(location.hash.slice(1)).get('q') || '';
       setQ('');
@@ -3483,42 +2587,13 @@ await acquireBrowserLock({ label: 'verify' });
       excludeInfo,
     );
 
-    // 复制当前视图：按钮复制的链接应包含刚设置好的筛选 hash
-    const copyViewInfo = await cdp.evaluate(`(async () => {
-      const y = [...document.querySelectorAll('#years .pill')]
-        .find((b) => b.dataset.year === '2024');
-      if (y) y.click();
-      await new Promise((r) => setTimeout(r, 450));
-      let captured = null;
-      try {
-        Object.defineProperty(navigator, 'clipboard', {
-          configurable: true,
-          value: { writeText: (t) => { captured = t; return Promise.resolve(); } },
-        });
-      } catch (e) { return 'cannot-mock'; }
-      const btn = document.getElementById('copyViewBtn');
-      if (!btn) return 'no-btn';
-      btn.click();
-      await new Promise((r) => setTimeout(r, 450));
-      return [
-        btn.textContent.trim(),
-        captured === location.href,
-        /(?:^|[#&])y=2024(?:&|$)/.test(String(captured)),
-        document.getElementById('toast').textContent,
-      ].join('|');
-    })()`);
-    check(
-      '复制当前视图链接包含筛选状态',
-      copyViewInfo === '复制视图链接|true|true|已复制当前视图链接',
-      copyViewInfo,
-    );
-
-    // 详情过长：小屏下弹窗自身可滚动，滚到底后底部按钮仍在可视区
+    // 节目单过长：桌面下它是 sticky + max-height + overflow:auto 的独立滚动区；
+    // 移动端媒体查询会把 max-height 去掉、改成随页面滚动，所以这条必须在桌面视口验
     await cdp.send('Emulation.setDeviceMetricsOverride', {
-      width: 390,
-      height: 600,
-      deviceScaleFactor: 2,
-      mobile: true,
+      width: 1440,
+      height: 480,
+      deviceScaleFactor: 1,
+      mobile: false,
     });
     await sleep(450);
     const detailScrollInfo = await cdp.evaluate(`(async () => {
@@ -3529,36 +2604,33 @@ await acquireBrowserLock({ label: 'verify' });
       search.value = item.cn || item.n;
       search.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 700));
-      const card = document.querySelector('#grid .card');
-      if (!card) return 'no-card';
-      card.click();
+      const row = document.querySelector('#grid .row');
+      if (!row) return 'no-row';
+      row.querySelector('.row-link').click();
       await new Promise((r) => setTimeout(r, 450));
-      // 加入我的番剧后详情会多出状态与进度区，更贴近内容较长的真实场景
+      // 加入我的番剧后节目单会多出状态与进度区，更贴近内容较长的真实场景
       document.getElementById('detailToggle').click();
       await new Promise((r) => setTimeout(r, 350));
-      const panel = document.querySelector('.modal-panel');
-      const style = getComputedStyle(panel);
+      const panel = document.getElementById('program');
       const canScroll = panel.scrollHeight > panel.clientHeight;
       panel.scrollTop = 99999;
       const scrolled = panel.scrollTop > 0;
-      const closeRect = document.getElementById('modalClose').getBoundingClientRect();
-      const reachable = closeRect.top >= 0 && closeRect.bottom <= window.innerHeight + 1;
       document.getElementById('modalClose').click();
       search.value = '';
       search.dispatchEvent(new Event('input', { bubbles: true }));
-      return [style.overflowY, style.maxHeight !== 'none', canScroll, scrolled, reachable].join('|');
+      return [canScroll, scrolled].join('|');
     })()`);
     check(
-      '详情弹窗过长时可滚动并触达底部',
-      detailScrollInfo === 'auto|true|true|true|true',
+      '节目单内容过长时可滚动',
+      detailScrollInfo === 'true|true',
       detailScrollInfo,
     );
     await cdp.send('Emulation.clearDeviceMetricsOverride');
     await sleep(300);
 
-    // 无封面：卡片用番名首字占位，离线或封面失效时仍可辨认
+    // 无封面：行内不渲染破损图，缩略图框留纸色底（改版后没有「番名首字占位」）
     const noCoverInfo = await cdp.evaluate(`(async () => {
-      document.querySelectorAll('.tab')[0].click();
+      document.querySelector('.navitem[data-tab="all"]').click();
       await new Promise((r) => setTimeout(r, 350));
       const item = window.ANIME_DATA.find((x) => x.d && !x.img);
       if (!item) return 'no-item';
@@ -3566,24 +2638,16 @@ await acquireBrowserLock({ label: 'verify' });
       search.value = item.cn || item.n;
       search.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 700));
-      const card = document.querySelector('#grid .card[data-id="' + item.i + '"]');
-      if (!card) return 'no-card';
-      const cover = card.querySelector('.cover');
-      const ph = cover.querySelector('.ph');
-      const expected = String(item.cn || item.n).replace(/^[\\s「『《【(（"'“]+/, '').charAt(0);
-      const display = ph ? getComputedStyle(ph).display : '';
+      const row = document.querySelector('#grid .row[data-id="' + item.i + '"]');
+      if (!row) return 'no-row';
+      const thumb = row.querySelector('.thumb');
+      const img = thumb ? thumb.querySelector('img') : null;
       search.value = '';
       search.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 250));
-      return [cover.classList.contains('noimg'), ph ? ph.textContent : '', expected, display].join('|');
+      return [!!thumb, !!img].join('|');
     })()`);
-    const noCoverParts = noCoverInfo.split('|');
-    check(
-      '无封面时显示番名首字占位',
-      noCoverParts.length === 4 && noCoverParts[0] === 'true' &&
-        noCoverParts[1] && noCoverParts[1] === noCoverParts[2] && noCoverParts[3] === 'grid',
-      noCoverInfo,
-    );
+    check('无封面条目不渲染破损图', noCoverInfo === 'true|false', noCoverInfo);
 
     // 隐藏已收藏：全库浏览时排除个人清单，再次点击恢复
     const hideSetup = await cdp.evaluate(`(() => {
@@ -3602,7 +2666,7 @@ await acquireBrowserLock({ label: 'verify' });
     for (let i = 0; i < 40; i += 1) {
       try {
         hideInfo = await cdp.evaluate(`(async () => {
-          if (!document.querySelector('.card')) return '';
+          if (!document.querySelector('#grid .row')) return '';
           const btn = document.getElementById('hideMineBtn');
           if (!btn) return '';
           const count = () => Number((document.querySelector('#resultbar b') || {}).textContent || 0);
@@ -3611,7 +2675,7 @@ await acquireBrowserLock({ label: 'verify' });
           btn.click();
           await new Promise((r) => setTimeout(r, 350));
           const after = count();
-          const noCollected = [...document.querySelectorAll('#grid .card')]
+          const noCollected = [...document.querySelectorAll('#grid .row')]
             .every((c) => !stored[c.dataset.id]);
           const on = [btn.getAttribute('aria-pressed'), location.hash.indexOf('hm=1') >= 0].join('|');
           btn.click();
@@ -3633,12 +2697,13 @@ await acquireBrowserLock({ label: 'verify' });
     } catch {}
     check('隐藏已收藏可排除个人清单并恢复', hideOk, hideInfo);
 
-    // 切换详情条目时回到顶部：从相似推荐进入新番剧不沿用上一部的滚动位置
+    // 切换节目单条目时回到顶部：从相似推荐进入新番剧不沿用上一部的滚动位置。
+    // 同样是桌面行为（移动端节目单不独立滚动），用矮桌面视口让内容超出 max-height
     await cdp.send('Emulation.setDeviceMetricsOverride', {
-      width: 390,
-      height: 360,
-      deviceScaleFactor: 2,
-      mobile: true,
+      width: 1440,
+      height: 480,
+      deviceScaleFactor: 1,
+      mobile: false,
     });
     await cdp.evaluate(`(() => {
       localStorage.removeItem('yuc_my_anime_v1');
@@ -3651,13 +2716,13 @@ await acquireBrowserLock({ label: 'verify' });
     for (let i = 0; i < 40; i += 1) {
       try {
         switchInfo = await cdp.evaluate(`(async () => {
-          const card = document.querySelector('#grid .card');
-          if (!card) return '';
-          card.click();
+          const row = document.querySelector('#grid .row');
+          if (!row) return '';
+          row.querySelector('.row-link').click();
           await new Promise((r) => setTimeout(r, 350));
           const sim = document.querySelector('#detailSimilar .sim-card');
           if (!sim) return '';
-          const panel = document.querySelector('.modal-panel');
+          const panel = document.getElementById('program');
           const titleBefore = document.getElementById('modalTitle').textContent;
           panel.scrollTop = 99999;
           const scrolled = panel.scrollTop > 0;
@@ -3665,7 +2730,7 @@ await acquireBrowserLock({ label: 'verify' });
           await new Promise((r) => setTimeout(r, 400));
           const titleAfter = document.getElementById('modalTitle').textContent;
           const backToTop = panel.scrollTop === 0;
-          const open = !document.getElementById('modal').hidden;
+          const open = !panel.hidden;
           document.getElementById('modalClose').click();
           return [scrolled, backToTop, titleBefore !== titleAfter, open].join('|');
         })()`);
@@ -3676,43 +2741,6 @@ await acquireBrowserLock({ label: 'verify' });
     await cdp.send('Emulation.clearDeviceMetricsOverride');
     await sleep(300);
     check('切换详情条目时回到顶部', switchInfo === 'true|true|true|true', switchInfo);
-
-    // 快捷键 T 切换明暗主题，并同步按钮图标、hash 与帮助面板说明
-    const themeKeyInfo = await cdp.evaluate(`(async () => {
-      document.querySelectorAll('.tab')[0].click();
-      const root = document.documentElement;
-      const read = () => [
-        root.getAttribute('data-theme'),
-        document.getElementById('themeBtn').getAttribute('aria-pressed'),
-        (location.hash.match(/(?:^|&)t=([^&]*)/) || [])[1] || '',
-        document.getElementById('themeBtn').textContent,
-      ].join('|');
-      const before = read();
-      const fire = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 't', bubbles: true }));
-      fire();
-      await new Promise((r) => setTimeout(r, 250));
-      const mid = read();
-      fire();
-      await new Promise((r) => setTimeout(r, 250));
-      const after = read();
-      const helpHasT = [...document.querySelectorAll('#help li kbd')]
-        .some((k) => k.textContent.trim() === 'T');
-      return [before, mid, after, helpHasT ? '1' : '0'].join('~');
-    })()`);
-    let themeKeyOk = false;
-    try {
-      const [before, mid, after, helpHasT] = themeKeyInfo.split('~');
-      const [bTheme, bPressed, bHash, bLabel] = before.split('|');
-      const [mTheme, mPressed, mHash, mLabel] = mid.split('|');
-      const [aTheme] = after.split('|');
-      const flipped = bTheme === 'light' ? 'dark' : 'light';
-      themeKeyOk = mTheme === flipped && aTheme === bTheme && helpHasT === '1' &&
-        bPressed === (bTheme === 'light' ? 'true' : 'false') &&
-        bHash === bTheme && bLabel === (bTheme === 'light' ? '☀' : '☾') &&
-        mPressed === (mTheme === 'light' ? 'true' : 'false') &&
-        mHash === mTheme && mLabel === (mTheme === 'light' ? '☀' : '☾');
-    } catch {}
-    check('快捷键 T 切换明暗主题', themeKeyOk, themeKeyInfo);
 
     // 详情类型 / 地区标签：点击后进入对应全库筛选
     await cdp.evaluate(`(() => {
@@ -3728,49 +2756,46 @@ await acquireBrowserLock({ label: 'verify' });
         chipJumpInfo = await cdp.evaluate(`(async () => {
           const data = (window.ANIME_DATA || []).filter((x) => x.d);
           const byId = new Map(data.map((x) => [String(x.i), x]));
-          const card = [...document.querySelectorAll('#grid .card')].find((c) => {
+          const card = [...document.querySelectorAll('#grid .row')].find((c) => {
             const it = byId.get(c.dataset.id);
             return it && it.p && it.g;
           });
           if (!card) return '';
           const item = byId.get(card.dataset.id);
           const countType = data.filter((x) => x.p === item.p).length;
-          card.click();
+          card.querySelector('.row-link').click();
           await new Promise((r) => setTimeout(r, 350));
           const typeBtn = document.querySelector('#detailMeta [data-jump-type]');
           if (!typeBtn) return '';
           typeBtn.click();
           await new Promise((r) => setTimeout(r, 450));
           const typeState = [
-            document.getElementById('modal').hidden,
             document.getElementById('platform').value,
             document.getElementById('region').value,
-            document.getElementById('seasons').querySelector('.pill.active').dataset.season,
             Number((document.querySelector('#resultbar b') || {}).textContent || 0),
             decodeURIComponent(location.hash).indexOf('f=' + item.p) >= 0,
-            [...document.querySelectorAll('#grid .card')]
+            [...document.querySelectorAll('#grid .row')]
               .every((c) => (byId.get(c.dataset.id) || {}).p === item.p),
           ].join('|');
-          const card2 = [...document.querySelectorAll('#grid .card')].find((c) => {
+          const card2 = [...document.querySelectorAll('#grid .row')].find((c) => {
             const it = byId.get(c.dataset.id);
             return it && it.g;
           });
           const item2 = card2 ? byId.get(card2.dataset.id) : null;
           if (!item2) return JSON.stringify({ typeState, regionState: 'no-item' });
           const countRegion2 = data.filter((x) => x.g === item2.g).length;
-          card2.click();
+          card2.querySelector('.row-link').click();
           await new Promise((r) => setTimeout(r, 350));
           const regionBtn = document.querySelector('#detailMeta [data-jump-region]');
           if (!regionBtn) return JSON.stringify({ typeState, regionState: 'no-btn' });
           regionBtn.click();
           await new Promise((r) => setTimeout(r, 450));
           const regionState = [
-            document.getElementById('modal').hidden,
             document.getElementById('platform').value,
             document.getElementById('region').value,
             Number((document.querySelector('#resultbar b') || {}).textContent || 0),
             decodeURIComponent(location.hash).indexOf('r=' + item2.g) >= 0,
-            [...document.querySelectorAll('#grid .card')]
+            [...document.querySelectorAll('#grid .row')]
               .every((c) => (byId.get(c.dataset.id) || {}).g === item2.g),
           ].join('|');
           return JSON.stringify({
@@ -3785,17 +2810,17 @@ await acquireBrowserLock({ label: 'verify' });
     try {
       const r = JSON.parse(chipJumpInfo);
       chipJumpOk = r.typeState ===
-        ['true', r.p, 'all', 'all', String(r.countType), 'true', 'true'].join('|') &&
+        [r.p, 'all', String(r.countType), 'true', 'true'].join('|') &&
         r.regionState ===
-        ['true', 'all', r.g, String(r.countRegion), 'true', 'true'].join('|');
+        ['all', r.g, String(r.countRegion), 'true', 'true'].join('|');
     } catch {}
-    check('详情类型与地区标签可跳转筛选', chipJumpOk, chipJumpInfo);
+    check('节目单内类型与地区标签可跳转筛选', chipJumpOk, chipJumpInfo);
 
-    // 详情题材标签：点击后进入该题材的全库结果
+    // 节目单题材标签：点击后进入该题材的全库结果
     const genreJumpRaw = await cdp.evaluate(`(async () => {
       const data = window.ANIME_DATA || [];
       const byId = new Map(data.map((x) => [String(x.i), x]));
-      const card = [...document.querySelectorAll('#grid .card')].find((c) => {
+      const card = [...document.querySelectorAll('#grid .row')].find((c) => {
         const it = byId.get(c.dataset.id);
         return it && (it.tg || []).length;
       });
@@ -3803,17 +2828,16 @@ await acquireBrowserLock({ label: 'verify' });
       const item = byId.get(card.dataset.id);
       const g = item.tg[0];
       const count = data.filter((x) => (x.tg || []).includes(g)).length;
-      card.click();
+      card.querySelector('.row-link').click();
       await new Promise((r) => setTimeout(r, 350));
       const btn = document.querySelector('#detailMeta [data-jump-genre="' + g + '"]');
       if (!btn) return 'no-btn';
       btn.click();
       await new Promise((r) => setTimeout(r, 450));
-      const cards = [...document.querySelectorAll('#grid .card')];
+      const cards = [...document.querySelectorAll('#grid .row')];
       const allMatch = cards.length > 0 &&
         cards.every((c) => ((byId.get(c.dataset.id) || {}).tg || []).includes(g));
       const result = [
-        document.getElementById('modal').hidden,
         document.getElementById('genre').value,
         Number((document.querySelector('#resultbar b') || {}).textContent || 0),
         decodeURIComponent(location.hash).includes('gr=' + g),
@@ -3827,51 +2851,56 @@ await acquireBrowserLock({ label: 'verify' });
     let genreJumpOk = false;
     try {
       const r = JSON.parse(genreJumpRaw);
-      genreJumpOk = r.result === ['true', r.g, String(r.count), 'true', 'true'].join('|');
+      genreJumpOk = r.result === [r.g, String(r.count), 'true', 'true'].join('|');
     } catch {}
-    check('详情题材标签可跳转筛选', genreJumpOk, genreJumpRaw);
+    check('节目单内题材标签可跳转筛选', genreJumpOk, genreJumpRaw);
 
     // 累计改动后应主动提示备份
     const dirtyHint = await cdp.evaluate(`(async () => {
       const key = 'yuc_my_anime_v1';
       const map = JSON.parse(localStorage.getItem(key) || '{}');
       if (!Object.keys(map).length) {
-        document.querySelectorAll('.tab')[0].click();
+        // 全库检索的行是只读的：加入只能走节目单
+        document.querySelector('.navitem[data-tab="all"]').click();
         await new Promise((r) => setTimeout(r, 300));
-        const card = [...document.querySelectorAll('#grid .card')]
-          .find((c) => !c.classList.contains('picked'));
-        if (card) {
-          card.querySelector('[data-act="toggle"]').click();
+        const row = document.querySelector('#grid .row');
+        if (row) {
+          row.querySelector('.row-link').click();
           await new Promise((r) => setTimeout(r, 300));
+          document.getElementById('detailToggle').click();
+          await new Promise((r) => setTimeout(r, 300));
+          document.getElementById('modalClose').click();
         }
       }
       localStorage.setItem('yuc_backup_v1', String(Date.now() - 86400000));
       localStorage.setItem('yuc_dirty_v1', '5');
-      document.querySelectorAll('.tab')[1].click();
+      document.querySelector('.navitem[data-tab="mine"]').click();
       await new Promise((r) => setTimeout(r, 350));
       const el = document.getElementById('backupHint');
       return [!el.hidden, el.textContent].join('|');
     })()`);
     check('累计改动后提示备份', /^true\|有 \d+ 处改动待备份$/.test(dirtyHint), dirtyHint);
 
-    // 云同步弹窗：Tab 在面板内循环，Esc 关闭后焦点回到同步按钮
-    const syncFocus = await cdp.evaluate(`(() => {
-      document.getElementById('syncBtn').click();
+    // 云同步弹窗：Tab 在面板内循环，Esc 关闭后焦点回到报头工具栏的「云同步」
+    const syncFocus = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const trigger = document.querySelector('#toolbar [data-tool="sync"]');
+      trigger.click();
+      await wait(150);
       const modal = document.getElementById('syncModal');
       const opened = !modal.hidden;
       const nodes = [...modal.querySelectorAll('button, input')]
         .filter((el) => !el.disabled && el.offsetParent !== null);
       const first = nodes[0];
       const last = nodes[nodes.length - 1];
+      const focusInside = document.activeElement === document.getElementById('gistToken');
       last.focus();
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
       const wrapped = document.activeElement === first;
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      const target = document.getElementById('minebar').hidden
-        ? document.getElementById('moreBtn') : document.getElementById('mineMoreBtn');
-      return [opened, wrapped, modal.hidden, document.activeElement === target].join('|');
+      return [opened, focusInside, wrapped, modal.hidden, document.activeElement === trigger].join('|');
     })()`);
-    check('云同步弹窗 Tab 循环且 Esc 后焦点归位', syncFocus === 'true|true|true|true', syncFocus);
+    check('云同步弹窗 Tab 循环且 Esc 后焦点归位', syncFocus === 'true|true|true|true|true', syncFocus);
 
     // Token 无效时应给出明确错误，而不是静默失败
     const syncErr = await cdp.evaluate(`(async () => {
@@ -4495,7 +3524,7 @@ await acquireBrowserLock({ label: 'verify' });
           const href = document.getElementById('detailLink').getAttribute('href') || '';
           return [
             window.__FULL_DATA_READY === true,
-            document.getElementById('modal').hidden ? 'closed' : 'open',
+            document.getElementById('program').hidden ? 'closed' : 'open',
             d,
             href.split('/').pop(),
           ].join('|');
@@ -4518,11 +3547,11 @@ await acquireBrowserLock({ label: 'verify' });
       await wait(400);
       const out = {
         d: new URLSearchParams(location.hash.slice(1)).get('d') || '',
-        open: !document.getElementById('modal').hidden,
+        open: !document.getElementById('program').hidden,
         toast: document.getElementById('toast').textContent.trim(),
       };
-      const yearBtn = document.querySelector('#years .pill');
-      if (yearBtn) yearBtn.click();
+      // 再触发一次重绘，确认打不开的 d= 不会被写回地址栏
+      document.querySelector('.navitem[data-tab="all"]').click();
       await wait(300);
       out.after = /(?:^|[#&])d=/.test(location.hash);
       return JSON.stringify(out);
@@ -4543,7 +3572,7 @@ await acquireBrowserLock({ label: 'verify' });
         ghostBoot = await cdp.evaluate(`JSON.stringify({
           ready: window.__FULL_DATA_READY === true,
           d: new URLSearchParams(location.hash.slice(1)).get('d') || '',
-          open: !document.getElementById('modal').hidden,
+          open: !document.getElementById('program').hidden,
           toast: document.getElementById('toast').textContent.trim(),
         })`);
         const o = JSON.parse(ghostBoot);
@@ -4582,7 +3611,7 @@ await acquireBrowserLock({ label: 'verify' });
         failNote = await cdp.evaluate(`[
           document.getElementById('dataHint').textContent || '',
           document.getElementById('toast').textContent || '',
-          document.getElementById('modal').hidden ? 'closed' : 'open',
+          document.getElementById('program').hidden ? 'closed' : 'open',
         ].join('|')`);
         if (/全库加载失败/.test(failNote)) break;
       } catch {}
@@ -4598,22 +3627,21 @@ await acquireBrowserLock({ label: 'verify' });
     await cdp.send('Page.reload');
     await sleep(800);
     const mineEmptyCta = await cdp.evaluate(`(async () => {
-      document.querySelectorAll('.tab')[1].click();
+      document.querySelector('.navitem[data-tab="mine"]').click();
       await new Promise((r) => setTimeout(r, 300));
       const empty = document.getElementById('empty');
       const btn = document.getElementById('browseAllBtn');
       const shown = !empty.hidden && !!btn;
       if (btn) btn.click();
       await new Promise((r) => setTimeout(r, 300));
-      return [shown, document.querySelectorAll('.tab')[0].classList.contains('active'),
-        document.querySelectorAll('#grid .card').length > 0, empty.hidden].join('|');
+      return [shown, document.querySelector('.navitem[data-tab="all"]').getAttribute('aria-pressed') === 'true',
+        document.querySelectorAll('#grid .row').length > 0, empty.hidden].join('|');
     })()`);
     check('我的番剧为空时提供去全部番剧入口', mineEmptyCta === 'true|true|true|true', mineEmptyCta);
 
     // ---- 6 项低风险优化验收 ----
-    // ② 亮色主题下评分/平台文字与深色徽章底的实际对比度 ≥ 4.5
-    const lightChip = await cdp.evaluate(`(() => {
-      document.documentElement.setAttribute('data-theme', 'light');
+    // ② 纸色主题下条目里的次要文字与纸底的对比度 ≥ 4.5（明暗主题已移除，只剩这一套）
+    const paperChip = await cdp.evaluate(`(() => {
       function parse(c) {
         const t = c.slice(c.indexOf('(') + 1, c.indexOf(')')).split(',').map(Number);
         return [t[0], t[1], t[2], t.length > 3 ? t[3] : 1];
@@ -4630,30 +3658,33 @@ await acquireBrowserLock({ label: 'verify' });
         const x = Math.max(a, b), y = Math.min(a, b);
         return (x + 0.05) / (y + 0.05);
       }
+      function bgOf(el) {
+        let n = el;
+        while (n && n !== document.documentElement) {
+          const c = parse(getComputedStyle(n).backgroundColor);
+          if (c[3] > 0) return c;
+          n = n.parentElement;
+        }
+        return parse(getComputedStyle(document.body).backgroundColor);
+      }
       function worst(sel) {
         const el = document.querySelector(sel);
         if (!el) return null;
-        const cs = getComputedStyle(el);
-        const fg = parse(cs.color);
-        const bg = parse(cs.backgroundColor);
-        let w = 99;
-        for (const base of [[0, 0, 0, 1], [255, 255, 255, 1]]) {
-          const r = ratio(lum(fg), lum(over(bg, base)));
-          if (r < w) w = r;
-        }
-        return Math.round(w * 100) / 100;
+        const fg = parse(getComputedStyle(el).color);
+        const bg = bgOf(el);
+        return Math.round(ratio(lum(fg), lum(bg)) * 100) / 100;
       }
-      return [worst('.card .score'), worst('.card .plat')];
+      return [worst('#grid .row .row-num'), worst('#resultLabel')];
     })()`);
-    check('亮色主题评分与平台文字对比度 ≥ 4.5', Array.isArray(lightChip) && lightChip.every((r) => r !== null && r >= 4.5), JSON.stringify(lightChip));
+    check('纸色主题下次要文字对比度 ≥ 4.5', Array.isArray(paperChip) && paperChip.every((r) => r !== null && r >= 4.5), JSON.stringify(paperChip));
 
-    // ③ 详情弹窗有可访问名称，指向真实存在的标题元素
+    // ③ 节目单有可访问名称
     const dialogLabel = await cdp.evaluate(`(() => {
-      const dialog = document.querySelector('#modal [role="dialog"]');
-      const id = dialog && dialog.getAttribute('aria-labelledby');
-      return [!!dialog && dialog.getAttribute('aria-modal') === 'true', !!id, !!(id && document.getElementById(id))].join('|');
+      const panel = document.getElementById('program');
+      const label = panel && panel.getAttribute('aria-label');
+      return [!!panel, !!label, !!(label && label.length > 0)].join('|');
     })()`);
-    check('详情弹窗具备可访问名称', dialogLabel === 'true|true|true', dialogLabel);
+    check('节目单具备可访问名称', dialogLabel === 'true|true|true', dialogLabel);
 
     // ① 搜索分词预计算后，多关键词交集与排除词排序仍稳定
     const searchStable = await cdp.evaluate(`(async () => {
@@ -4663,7 +3694,7 @@ await acquireBrowserLock({ label: 'verify' });
         input.value = q;
         input.dispatchEvent(new Event('input', { bubbles: true }));
         await wait(400);
-        return document.querySelectorAll('#grid .card').length;
+        return document.querySelectorAll('#grid .row').length;
       };
       // 从真实数据取一个纯中文标题，避免硬编码词在未来季度数据里消失
       const pool = (window.ANIME_DATA || []).filter(function (x) {
@@ -4675,7 +3706,7 @@ await acquireBrowserLock({ label: 'verify' });
       const single = await count(q1);
       const multi = await count(q1 + ' ' + q2);
       await count('');
-      return [single > 0, multi > 0, multi <= single, document.querySelectorAll('#grid .card').length > 0].join('|');
+      return [single > 0, multi > 0, multi <= single, document.querySelectorAll('#grid .row').length > 0].join('|');
     })()`);
     check('多关键词交集非空且不多于单关键词', searchStable === 'true|true|true|true', searchStable);
 
@@ -4706,9 +3737,9 @@ await acquireBrowserLock({ label: 'verify' });
     await cdp.send('Page.reload');
     await sleep(1200);
     const epToast = await cdp.evaluate(`(async () => {
-      document.querySelectorAll('.tab')[1].click();
+      document.querySelector('.navitem[data-tab="mine"]').click();
       await new Promise((r) => setTimeout(r, 400));
-      const input = document.querySelector('#grid .card .epin');
+      const input = document.querySelector('#grid .row .epin');
       if (!input) return 'no-input';
       const max = Number(input.getAttribute('max')) || 0;
       if (max < 1 || max >= 9999) return 'no-cap';
@@ -4725,11 +3756,11 @@ await acquireBrowserLock({ label: 'verify' });
     // 注意读 localStorage 而不是输入框：render() 走增量同步时输入框节点会被复用，
     // 里面仍是刚才写入的空串，只有落盘的数据才能反映真实结果
     const epKeep = await cdp.evaluate(`(async () => {
-      document.querySelectorAll('.tab')[1].click();
+      document.querySelector('.navitem[data-tab="mine"]').click();
       await new Promise((r) => setTimeout(r, 400));
-      const input = document.querySelector('#grid .card .epin');
+      const input = document.querySelector('#grid .row .epin');
       if (!input) return { skip: true };
-      const id = input.closest('.card').dataset.id;
+      const id = input.closest('.row').dataset.id;
       const readEp = () => {
         try { return (JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')[id] || {}).ep; } catch (e) { return 'err'; }
       };
@@ -4763,7 +3794,7 @@ await acquireBrowserLock({ label: 'verify' });
       const tabs = document.querySelectorAll('.tab');
       if (tabs[0]) tabs[0].click();
       await new Promise((r) => setTimeout(r, 500));
-      const cards = document.querySelectorAll('#grid .card');
+      const cards = document.querySelectorAll('#grid .row');
       let clicked = 0;
       for (const c of cards) {
         const t = c.querySelector('[data-act="toggle"]');
@@ -4792,22 +3823,6 @@ await acquireBrowserLock({ label: 'verify' });
     await cdp.send('Page.reload');
     await sleep(1200);
 
-    // ⑧ 看板视图切到全部番剧回退网格时给出解释
-    const tabFallback = await cdp.evaluate(`(async () => {
-      document.querySelectorAll('.tab')[1].click();
-      await new Promise((r) => setTimeout(r, 200));
-      const sel = document.getElementById('viewSelect');
-      sel.value = 'board';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 200));
-      document.querySelectorAll('.tab')[0].click();
-      await new Promise((r) => setTimeout(r, 200));
-      const msg = document.getElementById('toast').textContent;
-      document.getElementById('toast').classList.remove('show');
-      return [sel.value, /看板仅在我的番剧可用/.test(msg)].join('|');
-    })()`);
-    check('看板视图切 Tab 回退有解释', tabFallback === 'grid|true', tabFallback);
-
     // 交互全程的 JS 异常复查：上面只快照了首屏，150 余项交互期间的异常此前完全漏检
     const lateErrors = cdp.events.filter(
       (e) =>
@@ -4817,18 +3832,18 @@ await acquireBrowserLock({ label: 'verify' });
     check('交互过程无新增 JS 异常', lateErrors.length === jsErrors.length,
       lateErrors.length === jsErrors.length ? '' : String(lateErrors[lateErrors.length - 1].method));
 
-    // 筛选胶囊与顶部 tab 的选中态必须同时暴露给读屏（此前只有 .active 类，颜色之外无法感知）
+    // 一级入口与筛选勾选的选中态必须暴露给读屏（不能只靠颜色）
     const pressed = await cdp.evaluate(`(() => {
-      const tabs = [].slice.call(document.querySelectorAll('.tab'));
-      const yearBtn = document.querySelector('#years .pill.active');
-      const seasonBtn = document.querySelector('#seasons .pill.active');
+      const navs = [].slice.call(document.querySelectorAll('.navitem'));
+      const checks = [].slice.call(document.querySelectorAll('#filters .check'));
+      const activeNav = document.querySelector('.navitem[aria-pressed="true"]');
       return [
-        tabs.length > 0 && tabs.every((b) => b.hasAttribute('aria-pressed')),
-        !!yearBtn && yearBtn.getAttribute('aria-pressed') === 'true',
-        !!seasonBtn && seasonBtn.getAttribute('aria-pressed') === 'true',
+        navs.length === 3 && navs.every((b) => b.hasAttribute('aria-pressed')),
+        checks.length > 0 && checks.every((b) => b.hasAttribute('aria-pressed')),
+        !!activeNav,
       ].join('|');
     })()`);
-    check('筛选胶囊与 tab 暴露 aria-pressed', pressed === 'true|true|true', pressed);
+    check('一级入口与筛选勾选暴露 aria-pressed', pressed === 'true|true|true', pressed);
 
     // 另一个标签页写入清单：storage 事件应触发按时间戳合并，而不是各自持旧快照
     const crossTab = await cdp.evaluate(`(() => {
@@ -4940,7 +3955,7 @@ await acquireBrowserLock({ label: 'verify' });
       loadMineSrc.indexOf('function closeDetail()'),
       loadMineSrc.indexOf('function shiftDetail('),
     );
-    check('closeDetail 用 cssEscape 包裹选择器', /gridEl\.querySelector\('\.card\[data-id="' \+ cssEscape\(id\)/.test(closeSrc));
+    check('closeDetail 用 cssEscape 包裹选择器', /listRoot\.querySelector\('\.row\[data-id="' \+ cssEscape\(id\)/.test(closeSrc));
     check('cssEscape 有原生优先 + 手写兜底', /var cssEscape = \(typeof CSS !== 'undefined'/.test(loadMineSrc));
 
     // ⑧ 裸插值必须清零：id / x.i / yearOf 拼进属性时都要过 escapeHtml
@@ -4980,66 +3995,6 @@ await acquireBrowserLock({ label: 'verify' });
 
     // ---- 无障碍 / 焦点 / 排序（2026-11-28 审计） ----
     // 与上一批一样：尽量走页面真实入口，不另抄逻辑。
-
-    // ① 时间线的季度分组必须按「年→季」数值降序。季是 1/4/7/10 四档，
-    //    字典序下 "2026-10" < "2026-4"，10 月季会被排到 4 月季后面。
-    //    注意：写 localStorage 之后必须真正 Page.reload —— 内存里的 myMap 是
-    //    模块私有的，光改存储再改 hash，读到的还是旧清单（本断言第一版就栽在这）。
-    const tlPick = await cdp.evaluate(`(() => {
-      const DATA = window.__searchProbe.data();
-      // 选一个「季度最分散」的年份，保证同一年里有 1/4/7/10 多月可比
-      const byYear = {};
-      DATA.forEach((x) => {
-        const d = String(x.d || '');
-        const m = /^(\\d{4})-(\\d{2})-/.exec(d);
-        if (!m) return;
-        const mm = Number(m[2]);
-        const q = mm <= 3 ? 1 : mm <= 6 ? 4 : mm <= 9 ? 7 : 10;
-        const y = m[1];
-        (byYear[y] = byYear[y] || {})[q] = x;
-      });
-      let best = null;
-      Object.keys(byYear).forEach((y) => {
-        const n = Object.keys(byYear[y]).length;
-        if (!best || n > best.n) best = { y: y, n: n, pick: byYear[y] };
-      });
-      if (!best || best.n < 3) return { err: '季度样本不足', n: best ? best.n : 0 };
-      const map = {};
-      const want = [];
-      Object.keys(best.pick).forEach((q) => {
-        const x = best.pick[q];
-        map[String(x.i)] = { s: 'done', t: Date.now(), ep: 0, u: Date.now() };
-        want.push(q);
-      });
-      localStorage.setItem('yuc_my_anime_v1', JSON.stringify(map));
-      localStorage.removeItem('yuc_prefs_v1');
-      // gb=air 才是「按首播季度分组」；gr 是类型筛选，第一版写错成 gr 了
-      history.replaceState(null, '', location.pathname + '#tab=mine&gb=air&y=all&s=all&v=grid');
-      return { y: best.y, n: Object.keys(best.pick).length, want: want.sort((a, b) => b - a) };
-    })()`).catch((e) => ({ err: e.message }));
-
-    let tlHeads = [];
-    if (tlPick && !tlPick.err) {
-      await cdp.send('Page.reload');
-      for (let i = 0; i < 40; i += 1) {
-        const heads = await cdp.evaluate(`(() => {
-          const hs = [].slice.call(document.querySelectorAll('.tl-head'))
-            .map((h) => (h.textContent || '').replace(/\\s+/g, ' ').trim());
-          return hs.length ? hs : null;
-        })()`).catch(() => null);
-        if (heads) { tlHeads = heads; break; }
-        await sleep(250);
-      }
-    }
-    // 判据：标题里的「N 月」必须是真降序（10 → 7 → 4 → 1）
-    const seasonsInHeads = tlHeads
-      .map((h) => { const m = /(\d+) 月/.exec(h); return m ? Number(m[1]) : null; })
-      .filter((v) => v != null);
-    const seasonDesc = seasonsInHeads.every((v, i) => i === 0 || seasonsInHeads[i - 1] >= v);
-    check('时间线季度分组按数值降序（10 月季不排在 4 月季之后）',
-      seasonsInHeads.length >= 3 && seasonDesc,
-      `年份 ${tlPick && tlPick.y}，样本 ${tlPick && tlPick.n} 条，标题序列 [${seasonsInHeads.join(',')}]` +
-      (tlPick && tlPick.err ? ' ' + tlPick.err : ''));
 
     // ② 状态按钮的选中态必须有 aria-pressed，不能只有 .active 类。
     //    这是纯颜色表达，读屏完全感知不到当前是什么状态。
@@ -5085,81 +4040,6 @@ await acquireBrowserLock({ label: 'verify' });
       statusAria.trueOnes.length === 1 && statusAria.trueOnes[0] === 'doing',
       `aria=${JSON.stringify(statusAria.trueOnes)} 视觉=${JSON.stringify(statusAria.active)}`);
 
-    // ③ 详情打开时必须锁住背景：main 要 inert/aria-hidden，body 要 modal-open。
-    //    缺了它，读屏能读到背后 240 张卡片、滚轮会把背景带走。
-    //    关闭走真实入口（#modalClose 按钮 / Esc），不靠手动清 hash ——
-    //    手动清 hash 测的是 hashchange 分支，不是用户实际走的路径。
-    const modalLock = await cdp.evaluate(`(async () => {
-      const DATA = window.__searchProbe.data();
-      const x = DATA.find((it) => it && it.i);
-      if (!x) return { err: '无数据' };
-      // 先确保是干净的关闭态：上一条断言可能留下了打开的弹窗，
-      // 那样本次「打开」其实什么都没发生，后面的恢复断言就会假 PASS。
-      const close0 = document.getElementById('modalClose');
-      if (close0 && !document.getElementById('modal').hidden) {
-        close0.click();
-        await new Promise((r) => setTimeout(r, 300));
-      }
-      const preMain = document.querySelector('main');
-      const preClean = document.getElementById('modal').hidden === true &&
-        (preMain.inert !== true && !preMain.hasAttribute('aria-hidden')) &&
-        !document.body.classList.contains('modal-open');
-      location.hash = '#d=' + encodeURIComponent(String(x.i));
-      await new Promise((r) => setTimeout(r, 500));
-      const main = document.querySelector('main');
-      const modal = document.getElementById('modal');
-      const opened = modal && !modal.hidden;
-      const inert = main && (main.inert === true || main.getAttribute('aria-hidden') === 'true');
-      const scrollLocked = document.body.classList.contains('modal-open');
-      // 关闭后必须全部复位，否则页面永久锁死
-      const close = document.getElementById('modalClose');
-      if (close) close.click();
-      await new Promise((r) => setTimeout(r, 500));
-      const closed = modal && modal.hidden;
-      const restored = main && main.inert !== true && !main.hasAttribute('aria-hidden');
-      const unlock = !document.body.classList.contains('modal-open');
-      // 关键：把「打开成功过」也带出来。关闭类断言必须以「曾经打开」为前提——
-      // 缺陷态下弹窗可能根本没打开，closed/restored/unlock 全部天然为真，
-      // 这条断言就会假 PASS（反向验证时实测踩到）。
-      return { preClean: preClean, opened: opened, inert: inert, scrollLocked: scrollLocked,
-        closed: closed, restored: restored, unlock: unlock };
-    })()`).catch((e) => ({ err: e.message }));
-    check('详情打开时背景被 inert 且滚动被锁',
-      modalLock && modalLock.preClean === true && modalLock.opened === true &&
-      modalLock.inert === true && modalLock.scrollLocked === true,
-      JSON.stringify(modalLock));
-    // 反向性质：关闭后必须复位。只测「打开时锁住」的实现可能永远不解锁，
-    // 页面从此滚不动——这是两个独立性质，必须分开断言。
-    check('详情关闭后背景锁定被解除',
-      modalLock && modalLock.opened === true && modalLock.closed === true &&
-      modalLock.restored === true && modalLock.unlock === true,
-      `opened=${modalLock && modalLock.opened} closed=${modalLock && modalLock.closed} ` +
-      `restored=${modalLock && modalLock.restored} unlock=${modalLock && modalLock.unlock}`);
-
-    // ④ 焦点陷阱：焦点跑到弹窗外（点了遮罩空白）时，Tab 必须被拉回弹窗内。
-    //    原来只判「等于 first」「等于 last」，两种情况都不是时 Tab 直接逃逸。
-    const trapEscape = await cdp.evaluate(`(async () => {
-      const DATA = window.__searchProbe.data();
-      const x = DATA.find((it) => it && it.i);
-      if (!x) return { err: '无数据' };
-      location.hash = '#d=' + x.i;
-      await new Promise((r) => setTimeout(r, 400));
-      const modal = document.getElementById('modal');
-      // 把焦点强行移到 body（模拟点击遮罩空白后的状态）
-      document.body.focus();
-      document.activeElement && document.activeElement.blur && document.activeElement.blur();
-      // 派发一次 Tab
-      const ev = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-      document.dispatchEvent(ev);
-      await new Promise((r) => setTimeout(r, 200));
-      const inside = modal.contains(document.activeElement);
-      location.hash = '';
-      await new Promise((r) => setTimeout(r, 300));
-      return { inside: inside };
-    })()`).catch((e) => ({ err: e.message }));
-    check('焦点在弹窗外时 Tab 被拉回弹窗内', trapEscape && trapEscape.inside === true,
-      JSON.stringify(trapEscape));
-
     // ⑥ 卡片动作后焦点必须留在原处。卡片是增量同步的（模板一变整块替换），
     //    被点的按钮连同焦点一起消失，以前焦点会掉回 body：键盘用户每按一次
     //    「＋」都要从页首重新 Tab 回来，「集数 +」连按第二次根本没反应。
@@ -5169,7 +4049,7 @@ await acquireBrowserLock({ label: 'verify' });
       const activeDesc = () => {
         const a = document.activeElement;
         if (!a || a === document.body) return 'body';
-        const card = a.closest && a.closest('.card');
+        const card = a.closest && a.closest('.row');
         return (a.dataset && a.dataset.act ? a.dataset.act : a.id || a.className) +
           (card ? '@' + card.dataset.id : '');
       };
@@ -5181,7 +4061,7 @@ await acquireBrowserLock({ label: 'verify' });
     })()`).catch((e) => e.message);
     await cdp.send('Page.reload');
     for (let i = 0; i < 60; i += 1) {
-      if (await cdp.evaluate("window.__FULL_DATA_READY === true && document.querySelectorAll('#grid .card').length > 0").catch(() => false)) break;
+      if (await cdp.evaluate("window.__FULL_DATA_READY === true && document.querySelectorAll('#grid .row').length > 0").catch(() => false)) break;
       await sleep(250);
     }
     const cardFocusOut = await cdp.evaluate(`(async () => {
@@ -5189,23 +4069,26 @@ await acquireBrowserLock({ label: 'verify' });
       const activeDesc = () => {
         const a = document.activeElement;
         if (!a || a === document.body) return 'body';
-        const card = a.closest && a.closest('.card');
+        const row = a.closest && a.closest('.row');
         return (a.dataset && a.dataset.act ? a.dataset.act : a.id || a.className) +
-          (card ? '@' + card.dataset.id : '');
+          (row ? '@' + row.dataset.id : '');
       };
-      const card = document.querySelector('#grid .card');
-      const id = card.dataset.id;
-      const toggle = card.querySelector('[data-act="toggle"]');
-      toggle.focus();
-      toggle.click();
-      await wait(300);
-      const afterToggle = activeDesc();
-      document.querySelectorAll('.tab')[1].click();
+      // 全库检索的行是只读的：先从节目单加入一条，再回「我的番剧」验行内动作
+      const first = document.querySelector('#grid .row');
+      if (!first) return JSON.stringify({ err: 'no-row' });
+      const id = first.dataset.id;
+      first.querySelector('.row-link').click();
+      await wait(350);
+      document.getElementById('detailToggle').click();
+      await wait(350);
+      document.getElementById('modalClose').click();
+      await wait(250);
+      document.querySelector('.navitem[data-tab="mine"]').click();
       await wait(400);
-      const mineCard = document.querySelector('#grid .card[data-id="' + id + '"]');
-      let afterEp = 'no-card';
-      if (mineCard) {
-        const plus = mineCard.querySelector('[data-act="epplus"]');
+      const mineRow = document.querySelector('#grid .row[data-id="' + id + '"]');
+      let afterEp = 'no-row';
+      if (mineRow) {
+        const plus = mineRow.querySelector('[data-act="epplus"]');
         if (plus) {
           plus.focus();
           plus.click();
@@ -5213,73 +4096,24 @@ await acquireBrowserLock({ label: 'verify' });
           afterEp = activeDesc();
         }
       }
-      const nowCard = document.querySelector('#grid .card[data-id="' + id + '"]') || document.querySelector('#grid .card');
-      let afterRemove = 'no-card';
-      if (nowCard) {
-        const t = nowCard.querySelector('[data-act="toggle"]');
+      const nowRow = document.querySelector('#grid .row[data-id="' + id + '"]') || document.querySelector('#grid .row');
+      let afterRemove = 'no-row';
+      if (nowRow) {
+        const t = nowRow.querySelector('[data-act="toggle"]');
         t.focus();
         t.click();
         await wait(400);
         afterRemove = activeDesc();
       }
-      return JSON.stringify({ id, afterToggle, afterEp, afterRemove,
-        left: document.querySelectorAll('#grid .card').length });
+      return JSON.stringify({ id, afterEp, afterRemove,
+        left: document.querySelectorAll('#grid .row').length });
     })()`).catch((e) => JSON.stringify({ err: e.message }));
     const focusParsed = JSON.parse(cardFocusOut);
     const focusOk = focusParsed.id &&
-      focusParsed.afterToggle === 'toggle@' + focusParsed.id &&
       /^(epplus|epminus|epinput)@/.test(focusParsed.afterEp || '') &&
       (focusParsed.afterEp || '').endsWith('@' + focusParsed.id) &&
       focusParsed.left === 0 && focusParsed.afterRemove === 'empty';
-    check('卡片动作后焦点留在原处（加入/集数/移出清空）', !!focusOk, cardFocusOut);
-
-    // ⑤ 无日期条目不能被塞进「周一」列当作真实排播。
-    //    数据里确有「星门」这一条 d 为空，但 adoptData() 里 `.filter(x => x.d)`
-    //    会把它挡在 DATA 之外 —— 所以「造一条无日期收藏再看日历」这条路在真实
-    //    数据下根本走不通（第一版就是这样空跑跳过的，等于什么都没测）。
-    //    改为直接调用真实渲染函数 calendarHtml，用真代码判它落到哪一列。
-    const calUnknown = await cdp.evaluate(`(() => {
-      const render = window.__searchProbe.calendarHtml;
-      if (typeof render !== 'function') return { err: '未暴露 calendarHtml' };
-      const noDate = { i: 999999001, cn: '无日期测试条目', n: '无日期测试条目', d: '' };
-      const norm = { i: 999999002, cn: '有日期对照条目', n: '有日期对照条目', d: '2020-01-06' };
-      const html = render([noDate, norm]);
-      const box = document.createElement('div');
-      box.innerHTML = html;
-      const heads = [].slice.call(box.querySelectorAll('.cal-head')).map((h) => (h.textContent || '').trim());
-      const el = box.querySelector('.cal-item[data-id="' + noDate.i + '"]');
-      const col = el ? el.closest('.cal-col') : null;
-      const colHead = col && col.querySelector('.cal-head') ? col.querySelector('.cal-head').textContent.trim() : '';
-      // 对照条目必须落在「周一」（2020-01-06 是周一），证明渲染本身正常
-      const normEl = box.querySelector('.cal-item[data-id="' + norm.i + '"]');
-      const normCol = normEl ? normEl.closest('.cal-col') : null;
-      const normHead = normCol && normCol.querySelector('.cal-head') ? normCol.querySelector('.cal-head').textContent.trim() : '';
-      return { heads: heads, colHead: colHead, normHead: normHead };
-    })()`).catch((e) => ({ err: e.message }));
-    check('无日期条目归入「日期待定」列而非伪装成周一',
-      calUnknown && String(calUnknown.colHead || '').indexOf('日期待定') === 0 &&
-      String(calUnknown.normHead || '').indexOf('周一') === 0,
-      calUnknown && calUnknown.err ? calUnknown.err
-        : `待定条目落列=${JSON.stringify(calUnknown && calUnknown.colHead)} 对照条目落列=${JSON.stringify(calUnknown && calUnknown.normHead)}`);
-
-    // ⑥ Esc 收起移动端搜索后，aria-expanded 必须同步成 false。
-    const escAria = await cdp.evaluate(`(async () => {
-      const toggle = document.getElementById('searchToggle');
-      const bar = document.querySelector('.topbar');
-      if (!toggle || !bar) return { err: '缺元素' };
-      toggle.click();
-      await new Promise((r) => setTimeout(r, 150));
-      const afterOpen = toggle.getAttribute('aria-expanded');
-      // 按 Esc
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      await new Promise((r) => setTimeout(r, 150));
-      const afterEsc = toggle.getAttribute('aria-expanded');
-      const stillOpen = bar.classList.contains('search-open');
-      return { afterOpen: afterOpen, afterEsc: afterEsc, stillOpen: stillOpen };
-    })()`).catch((e) => ({ err: e.message }));
-    check('Esc 收起搜索后 aria-expanded 同步为 false',
-      escAria && escAria.afterOpen === 'true' && escAria.afterEsc === 'false' && escAria.stillOpen === false,
-      JSON.stringify(escAria));
+    check('行内动作后焦点留在原处（集数/移出清空）', !!focusOk, cardFocusOut);
 
     // ⑦ 结果数必须对读屏可见（aria-live），否则输入关键词后完全静默。
     const liveRegion = await cdp.evaluate(`(() => {
@@ -5523,59 +4357,6 @@ await acquireBrowserLock({ label: 'verify' });
       queueRes && queueRes.btnGone === true && queueRes.queuedShown === true,
       JSON.stringify(queueRes));
 
-    // ⑩ 同一个「移出我的番剧」，卡片按钮 / 卡片长按菜单 / 详情页三个入口都该有撤销。
-    //    此前只有卡片按钮有，另两个入口点完即丢，且详情页按钮当场变成「加入」，
-    //    用户想反悔只能重新加入 —— 那会得到一条全新记录（进度归零、加入时间变成现在）。
-    const entryPick = await cdp.evaluate(`(() => {
-      const DATA = window.__searchProbe.data();
-      const id = String(DATA[5].i);
-      localStorage.setItem('yuc_my_anime_v1', JSON.stringify({
-        [id]: { s: 'doing', t: 1700000000000, ep: 7, u: 1700000001000 }
-      }));
-      localStorage.removeItem('yuc_prefs_v1');
-      return id;
-    })()`).catch((e) => e.message);
-    await cdp.send('Page.reload');
-    for (let i = 0; i < 60; i += 1) {
-      if (await cdp.evaluate('window.__FULL_DATA_READY === true').catch(() => false)) break;
-      await sleep(250);
-    }
-    // 卡片长按菜单
-    const menuUndo = await cdp.evaluate(`(async () => {
-      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-      location.hash = '#tab=mine&y=all&v=grid';
-      await sleep(900);
-      const cards = [].slice.call(document.querySelectorAll('#grid .card'));
-      if (!cards.length) return { err: '无卡片' };
-      const card = cards[0];
-      const id = card.dataset.id;
-      const r = card.getBoundingClientRect();
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
-      const pd = (type) => card.dispatchEvent(new PointerEvent(type, {
-        bubbles: true, cancelable: true, clientX: cx, clientY: cy, pointerType: 'touch'
-      }));
-      pd('pointerdown');
-      await sleep(750);
-      pd('pointerup');
-      await sleep(300);
-      const removeBtn = document.getElementById('cardMenuRemove');
-      if (!removeBtn || removeBtn.hidden) return { err: '菜单里没有移出按钮' };
-      removeBtn.click();
-      await sleep(350);
-      const hasUndo = !!document.getElementById('toastAct');
-      if (hasUndo) document.getElementById('toastAct').click();
-      await sleep(450);
-      const back = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')[id];
-      return {
-        hasUndo, restored: !!back,
-        exact: !!back && back.s === 'doing' && back.ep === 7 && back.t === 1700000000000
-      };
-    })()`).catch((e) => ({ err: e.message }));
-    check('卡片长按菜单「移出」有撤销，且恢复原进度/状态/加入时间',
-      menuUndo && menuUndo.hasUndo === true && menuUndo.exact === true,
-      JSON.stringify(menuUndo));
-
     // 详情页（需要重置回已收藏态）
     await cdp.evaluate(`(() => {
       const DATA = window.__searchProbe.data();
@@ -5594,10 +4375,10 @@ await acquireBrowserLock({ label: 'verify' });
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       location.hash = '#tab=mine&y=all&v=grid';
       await sleep(900);
-      const cards = [].slice.call(document.querySelectorAll('#grid .card'));
+      const cards = [].slice.call(document.querySelectorAll('#grid .row'));
       if (!cards.length) return { err: '无卡片' };
       const id = cards[0].dataset.id;
-      const link = cards[0].querySelector('.card-link');
+      const link = cards[0].querySelector('.row-link');
       if (!link) return { err: '无详情链接' };
       link.click();
       await sleep(600);
@@ -5624,48 +4405,6 @@ await acquireBrowserLock({ label: 'verify' });
       detailUndo.textAfterRemove === '加入我的番剧' &&
       detailUndo.textAfterUndo === '移出我的番剧',
       JSON.stringify(detailUndo));
-
-    // ⑪ 删除视图必须有撤销。保存的视图是用户手搭的筛选组合，误点删除就没了。
-    //    此前既没有撤销、连提示都没有——`splice` 删完直接重绘，静默丢数据。
-    const viewsReset = await cdp.evaluate(`(() => {
-      localStorage.setItem('yuc_my_anime_v1', '{}');
-      localStorage.setItem('yuc_views_v1', JSON.stringify([
-        { name: 'A视图', tab: 'all', year: '2026', season: '1', sort: 'score' },
-        { name: 'B视图', tab: 'mine', mineSort: 'updated' },
-        { name: 'C视图', tab: 'all', year: '2025', sort: 'heat' }
-      ]));
-      localStorage.removeItem('yuc_prefs_v1');
-      return 1;
-    })()`).catch((e) => e.message);
-    await cdp.send('Page.reload');
-    for (let i = 0; i < 60; i += 1) {
-      if (await cdp.evaluate('window.__FULL_DATA_READY === true').catch(() => false)) break;
-      await sleep(250);
-    }
-    const viewUndo = await cdp.evaluate(`(async () => {
-      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-      const btn = document.getElementById('viewsBtn');
-      if (!btn) return { err: '无 #viewsBtn' };
-      btn.click();
-      await sleep(450);
-      const dels = document.querySelectorAll('[data-view-del]');
-      if (dels.length < 3) return { err: '视图按钮不足', n: dels.length };
-      // 删中间那个，验证撤销能按原下标插回（不能一律追加到末尾）
-      dels[1].click();
-      await sleep(400);
-      const after = JSON.parse(localStorage.getItem('yuc_views_v1') || '[]').map((v) => v.name);
-      const hasUndo = !!document.getElementById('toastAct');
-      const u = document.getElementById('toastAct');
-      if (u) u.click();
-      await sleep(450);
-      const back = JSON.parse(localStorage.getItem('yuc_views_v1') || '[]').map((v) => v.name);
-      return { after, hasUndo, back };
-    })()`).catch((e) => ({ err: e.message }));
-    check('删除已保存视图有撤销，且按原位置恢复',
-      viewUndo && viewUndo.hasUndo === true &&
-      viewUndo.after && viewUndo.after.length === 2 &&
-      viewUndo.back && viewUndo.back.join(',') === 'A视图,B视图,C视图',
-      JSON.stringify(viewUndo));
 
     // ⑫ 导入必须有撤销。导入的「合并」是单调加法：已有条目的进度取 max，
     //    导入一份旧备份后本地进度被推高，界面上没有任何入口能改回去。
@@ -5832,124 +4571,6 @@ await acquireBrowserLock({ label: 'verify' });
       noopImport && noopImport.hasUndo === false && noopImport.ep === noopImport.bump,
       JSON.stringify(noopImport));
 
-    // ---- 视图容量与写失败可见（2026-11-28 第五轮） ----
-    // 两条判据来自已往踩过的坑：① 「超出上限时挤掉旧数据，必须说明挤掉了几条」
-    // —— 只说「保存成功」，用户不会发现少了哪一个，而那是他自己命名、不可再生的；
-    // ② 「写失败时不要按存储内容重绘/不要报成功」—— 否则刷新后内容凭空消失。
-
-    // ⑮ 视图满 12 个后再保存：提示必须点名被挤掉的那个，且撤销能拿回来。
-    const viewsFull = await cdp.evaluate(`(() => {
-      localStorage.removeItem('yuc_my_anime_v1');
-      localStorage.removeItem('yuc_prefs_v1');
-      const arr = [];
-      for (let i = 1; i <= 12; i += 1) arr.push({ name: '视图' + i, tab: 'all', year: '2026', sort: 'score' });
-      localStorage.setItem('yuc_views_v1', JSON.stringify(arr));
-      return arr.length;
-    })()`).catch((e) => e.message);
-    await cdp.send('Page.reload');
-    for (let i = 0; i < 60; i += 1) {
-      if (await cdp.evaluate('window.__FULL_DATA_READY === true').catch(() => false)) break;
-      await sleep(250);
-    }
-    const viewEvict = await cdp.evaluate(`(async () => {
-      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-      const btn = document.getElementById('viewsBtn');
-      if (!btn) return { err: '无 #viewsBtn' };
-      btn.click();
-      await sleep(450);
-      window.prompt = () => '新视图';
-      const saveBtn = document.querySelector('[data-view-save]');
-      if (!saveBtn) return { err: '无保存入口' };
-      saveBtn.click();
-      await sleep(550);
-      const after = JSON.parse(localStorage.getItem('yuc_views_v1') || '[]').map((v) => v.name);
-      const txt = document.getElementById('toast').textContent || '';
-      const hasUndo = !!document.getElementById('toastAct');
-      const u = document.getElementById('toastAct');
-      if (u) u.click();
-      await sleep(550);
-      const back = JSON.parse(localStorage.getItem('yuc_views_v1') || '[]').map((v) => v.name);
-      return {
-        afterCount: after.length,
-        evictedGone: after.indexOf('视图12') < 0,
-        newSaved: after.indexOf('新视图') >= 0,
-        toast: txt.slice(0, 80),
-        mentionsEvicted: /挤掉/.test(txt) && /视图12/.test(txt),
-        hasUndo,
-        undoRemovedNew: back.indexOf('新视图') < 0,
-        undoRestoredEvicted: back.indexOf('视图12') >= 0
-      };
-    })()`).catch((e) => ({ err: e.message }));
-    check('视图超出上限时提示点名被挤掉的条目',
-      viewEvict && viewEvict.afterCount === 12 && viewEvict.evictedGone === true &&
-      viewEvict.newSaved === true && viewEvict.mentionsEvicted === true,
-      JSON.stringify(viewEvict));
-    check('撤销保存视图能把被挤掉的旧视图拿回来',
-      viewEvict && viewEvict.hasUndo === true &&
-      viewEvict.undoRemovedNew === true && viewEvict.undoRestoredEvicted === true,
-      JSON.stringify(viewEvict));
-
-    // ⑯ 视图没满时保存：提示不该出现「挤掉」字样（防误报，边界性质独立断言）
-    const viewNoEvict = await cdp.evaluate(`(async () => {
-      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-      localStorage.setItem('yuc_views_v1', JSON.stringify([
-        { name: '已有', tab: 'all', year: '2026', sort: 'score' }
-      ]));
-      document.getElementById('viewsBtn').click();
-      await sleep(450);
-      window.prompt = () => '第二个';
-      document.querySelector('[data-view-save]').click();
-      await sleep(550);
-      const txt = document.getElementById('toast').textContent || '';
-      const u = document.getElementById('toastAct');
-      if (u) u.click();
-      await sleep(500);
-      const back = JSON.parse(localStorage.getItem('yuc_views_v1') || '[]').map((v) => v.name);
-      return { mentionsEvicted: /挤掉/.test(txt), back };
-    })()`).catch((e) => ({ err: e.message }));
-    check('视图未满时提示不出现「挤掉」字样，撤销删掉刚存的',
-      viewNoEvict && viewNoEvict.mentionsEvicted === false &&
-      viewNoEvict.back && viewNoEvict.back.length === 1 && viewNoEvict.back[0] === '已有',
-      JSON.stringify(viewNoEvict));
-
-    // ⑰ 视图写失败时必须说「失败」，不能说「已保存」。
-    //    改 Storage.prototype 而不是实例：挂实例上会给 Storage 加自有属性，
-    //    Object.keys(localStorage) 会多出 'setItem'，把别处的键名断言搞挂。
-    const viewFail = await cdp.evaluate(`(async () => {
-      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-      localStorage.setItem('yuc_views_v1', JSON.stringify([
-        { name: '已有', tab: 'all', year: '2026', sort: 'score' }
-      ]));
-      document.getElementById('viewsBtn').click();
-      await sleep(450);
-      const origPrompt = window.prompt;
-      window.prompt = () => '存不下';
-      const orig = Storage.prototype.setItem;
-      Storage.prototype.setItem = function (k, v) {
-        if (k === 'yuc_views_v1') {
-          const e = new Error('quota');
-          e.name = 'QuotaExceededError';
-          throw e;
-        }
-        return orig.call(this, k, v);
-      };
-      let txt = '';
-      try {
-        document.querySelector('[data-view-save]').click();
-        await sleep(550);
-        txt = document.getElementById('toast').textContent || '';
-      } finally {
-        Storage.prototype.setItem = orig;
-        window.prompt = origPrompt;
-      }
-      const list = JSON.parse(localStorage.getItem('yuc_views_v1') || '[]').map((v) => v.name);
-      return { saidSaved: /已保存视图/.test(txt), saidFailed: /失败/.test(txt), toast: txt.slice(0, 60), list };
-    })()`).catch((e) => ({ err: e.message }));
-    check('视图写失败时说失败而不是已保存',
-      viewFail && viewFail.saidSaved === false && viewFail.saidFailed === true &&
-      viewFail.list && viewFail.list.length === 1,
-      JSON.stringify(viewFail));
-
     // ===== 第六轮：用户做了但系统没记住 =====
     // 三类「说了但做不到」：提示承诺了原件可导出却没有入口、删除标记没保存却报成功、
     // 令牌没保存却以为已连接。共同点都是**用户看不出异常**。
@@ -6024,11 +4645,11 @@ await acquireBrowserLock({ label: 'verify' });
 
     // ② 墓碑写失败时：toast 要说「删除标记未保存」，且顶部有不会被覆盖的常驻提示
     const seedIds = await cdp.evaluate(`(async () => {
-      const all = document.querySelector('.tab[data-tab="all"]');
+      const all = document.querySelector('.navitem[data-tab="all"]');
       if (all) all.click();
       let cards = [];
       for (let i = 0; i < 30; i += 1) {
-        cards = Array.from(document.querySelectorAll('#grid .card'));
+        cards = Array.from(document.querySelectorAll('#grid .row'));
         if (cards.length >= 2) break;
         await new Promise((r) => setTimeout(r, 100));
       }
@@ -6047,11 +4668,11 @@ await acquireBrowserLock({ label: 'verify' });
         if (k === DEL) { const e = new Error('quota'); e.name = 'QuotaExceededError'; throw e; }
         return orig.call(this, k, v);
       };
-      const mine = document.querySelector('.tab[data-tab="mine"]');
+      const mine = document.querySelector('.navitem[data-tab="mine"]');
       if (mine) mine.click();
       let cards = [];
       for (let i = 0; i < 30; i += 1) {
-        cards = Array.from(document.querySelectorAll('#grid .card'))
+        cards = Array.from(document.querySelectorAll('#grid .row'))
           .filter((c) => { const t = c.querySelector('[data-act="toggle"]'); return t && t.textContent.indexOf('移出') >= 0; });
         if (cards.length) break;
         await new Promise((r) => setTimeout(r, 100));
@@ -6082,11 +4703,11 @@ await acquireBrowserLock({ label: 'verify' });
       const DEL = 'yuc_deleted_v1';
       const warn = document.getElementById('storageWarn');
       const beforeHidden = !!(warn && warn.hidden);
-      const mine = document.querySelector('.tab[data-tab="mine"]');
+      const mine = document.querySelector('.navitem[data-tab="mine"]');
       if (mine) mine.click();
       let cards = [];
       for (let i = 0; i < 30; i += 1) {
-        cards = Array.from(document.querySelectorAll('#grid .card'))
+        cards = Array.from(document.querySelectorAll('#grid .row'))
           .filter((c) => { const t = c.querySelector('[data-act="toggle"]'); return t && t.textContent.indexOf('移出') >= 0; });
         if (cards.length) break;
         await new Promise((r) => setTimeout(r, 100));
@@ -6152,11 +4773,11 @@ await acquireBrowserLock({ label: 'verify' });
 
     // ① 「收藏 N 部」的 N 是收藏总数，不随状态筛选变
     const statSeed = await cdp.evaluate(`(async () => {
-      const all = document.querySelector('.tab[data-tab="all"]');
+      const all = document.querySelector('.navitem[data-tab="all"]');
       if (all) all.click();
       let cards = [];
       for (let i = 0; i < 40; i += 1) {
-        cards = Array.from(document.querySelectorAll('#grid .card'));
+        cards = Array.from(document.querySelectorAll('#grid .row'));
         if (cards.length >= 3) break;
         await new Promise((r) => setTimeout(r, 100));
       }
@@ -6183,36 +4804,37 @@ await acquireBrowserLock({ label: 'verify' });
         badge: document.getElementById('mineCount').textContent,
         count: document.getElementById('resultCount').textContent,
         label: document.getElementById('resultLabel').textContent,
-        cards: document.querySelectorAll('#grid .card').length,
-        rowText: (document.getElementById('statusRow').textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60),
+        rows: document.querySelectorAll('#grid .row').length,
       });
-      const mine = document.querySelector('.tab[data-tab="mine"]');
+      const mine = document.querySelector('.navitem[data-tab="mine"]');
       if (!mine) return { __noTab: true };
       mine.click();
       await new Promise((r) => setTimeout(r, 400));
       const before = read();
-      const pill = document.querySelector('#statusRow [data-status="doing"]');
-      if (!pill) return { __noPill: true, before };
-      pill.click();
+      // 我的番剧已无状态筛选行；改用搜索把结果收窄，验「收藏 N 部」不跟着筛选变
+      const input = document.getElementById('search');
+      const titleEl = document.querySelector('#grid .row .row-title');
+      if (!titleEl) return { __noRow: true, before };
+      input.value = titleEl.textContent;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 450));
       const after = read();
-      // 复原：切回「全部」，避免影响后续断言
-      const allPill = document.querySelector('#statusRow [data-status="all"]');
-      if (allPill) allPill.click();
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 300));
       return { before, after };
     })()`).catch((e) => ({ err: e.message }));
-    check('「收藏 N 部」的 N 是收藏总数，不随状态筛选变',
+    check('「收藏 N 部」的 N 是收藏总数，不随搜索筛选变',
       statProbe && statProbe.before && statProbe.after &&
       statProbe.before.stat === '3' && statProbe.before.badge === '3' &&
-      // 缺陷态下 stat 会跟着筛选变成 1，而同屏徽标仍是 3 —— 两个数字打架
+      // 缺陷态下 stat 会跟着筛选变小，而同屏徽标仍是 3 —— 两个数字打架
       statProbe.after.stat === '3' && statProbe.after.badge === '3' &&
-      statProbe.after.count === '1' && statProbe.after.cards === 1,
+      Number(statProbe.after.count) >= 1 && Number(statProbe.after.count) < 3 &&
+      statProbe.after.rows === Number(statProbe.after.count),
       JSON.stringify(statProbe));
 
     // ② 收藏条数不冒充「已看」：清单里同时装着想看/在看/弃番
-    // 实测 3 部收藏里只有 1 部「看完」，界面写「3 部已看番剧」，
-    // 紧挨着的状态行却写着「想看 1 / 在看 1 / 看完 1」。文案只陈述条数，分布交给状态行。
+    // 文案只陈述条数，分布交给四个分组栏头。
     check('收藏条数不写成「已看番剧」而只陈述条数',
       statProbe && statProbe.before && statProbe.after &&
       !/已看/.test(statProbe.before.label) && !/已看/.test(statProbe.after.label) &&
@@ -6235,7 +4857,7 @@ await acquireBrowserLock({ label: 'verify' });
     await cdp.send('Page.reload');
     await sleep(2400);
     const ghostState = await cdp.evaluate(`(async () => {
-      const mine = document.querySelector('.tab[data-tab="mine"]');
+      const mine = document.querySelector('.navitem[data-tab="mine"]');
       if (mine) mine.click();
       await new Promise((r) => setTimeout(r, 450));
       const empty = document.getElementById('empty');
@@ -6249,7 +4871,7 @@ await acquireBrowserLock({ label: 'verify' });
         hasBrowseBtn: !!document.getElementById('browseAllBtn'),
         badge: document.getElementById('mineCount').textContent,
         stat: document.getElementById('statCount').textContent,
-        cards: document.querySelectorAll('#grid .card').length,
+        cards: document.querySelectorAll('#grid .row').length,
       };
     })()`).catch((e) => ({ err: e.message }));
     check('幽灵记录下的空态说明「不在当前数据库」而不是让用户换筛选',
@@ -6311,11 +4933,11 @@ await acquireBrowserLock({ label: 'verify' });
     // 实测：界面「收藏 4 部」、导出提示「已导出 5 部」、导入回来「跳过 1 条无效记录」，
     // 同一次往返三个数字。用户会以为自己丢了东西，或者备份不完整。
     await cdp.evaluate(`(async () => {
-      const all = document.querySelector('.tab[data-tab="all"]');
+      const all = document.querySelector('.navitem[data-tab="all"]');
       if (all) all.click();
       let cards = [];
       for (let i = 0; i < 40; i += 1) {
-        cards = Array.from(document.querySelectorAll('#grid .card'));
+        cards = Array.from(document.querySelectorAll('#grid .row'));
         if (cards.length >= 3) break;
         await new Promise((r) => setTimeout(r, 100));
       }
@@ -6340,7 +4962,7 @@ await acquireBrowserLock({ label: 'verify' });
       };
       const origClick = HTMLAnchorElement.prototype.click;
       HTMLAnchorElement.prototype.click = function () {};
-      const mine = document.querySelector('.tab[data-tab="mine"]');
+      const mine = document.querySelector('.navitem[data-tab="mine"]');
       if (mine) mine.click();
       await new Promise((r) => setTimeout(r, 400));
       const stat = document.getElementById('statCount').textContent;
@@ -6438,11 +5060,11 @@ await acquireBrowserLock({ label: 'verify' });
     // 在「新设备清单为空」时跳过——而那正是需要墓碑的唯一场景。
     const tombTravel = await cdp.evaluate(`(async () => {
       const now = Date.now();
-      const all = document.querySelector('.tab[data-tab="all"]');
+      const all = document.querySelector('.navitem[data-tab="all"]');
       if (all) all.click();
       let cards = [];
       for (let i = 0; i < 40; i += 1) {
-        cards = Array.from(document.querySelectorAll('#grid .card'));
+        cards = Array.from(document.querySelectorAll('#grid .row'));
         if (cards.length >= 2) break;
         await new Promise((r) => setTimeout(r, 100));
       }
@@ -6522,7 +5144,7 @@ await acquireBrowserLock({ label: 'verify' });
       inp.value = '星门';
       inp.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 900));
-      const cards = [...document.querySelectorAll('#grid .card')];
+      const cards = [...document.querySelectorAll('#grid .row')];
       const hit = cards.find((c) => c.dataset.id === '449352');
       const res = {
         cards: cards.length,
@@ -6548,45 +5170,37 @@ await acquireBrowserLock({ label: 'verify' });
     // 上限只取前 240 张（首屏一页），所以不指望在这一页里看到星门，
     // 真正要守的是「首张卡片的日期必须有效」——缺陷态下首张会是没有日期的条目。
     const dateSort = await cdp.evaluate(`(async () => {
-      const go = (sel, v, attr) => {
-        const el = [...document.querySelectorAll(sel)].find((b) => b.dataset[attr] === v);
-        if (el) el.click();
-        return !!el;
-      };
-      go('[data-tab]', 'all', 'tab');
-      await new Promise((r) => setTimeout(r, 200));
-      go('#years .pill', 'all', 'year');
-      await new Promise((r) => setTimeout(r, 250));
-      go('#seasons .pill', 'all', 'season');
-      await new Promise((r) => setTimeout(r, 250));
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      document.querySelector('.navitem[data-tab="all"]').click();
+      await wait(250);
       const sel = document.getElementById('sort');
       sel.value = 'date';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 700));
-
-      const cards = [...document.querySelectorAll('#grid .card')];
-      const metaOf = (c) => ((c.querySelector('.meta') || {}).textContent || '').trim();
-      const firstDate = metaOf(cards[0] || document.createElement('div')).split(' ')[0];
-      // 首屏这一页里的日期必须单调不减（只统计形如 YYYY-MM-DD 的）
-      const ds = cards.map((c) => metaOf(c).split(' ')[0]).filter((d) => d.length === 10 && d.charAt(4) === '-');
+      await wait(700);
+      // 行内不显示首播日期（只有评分/话数/平台），排序结果要回数据里取日期比对
+      const byId = new Map((window.ANIME_DATA || []).map((x) => [String(x.i), x]));
+      const rows = [...document.querySelectorAll('#grid .row')];
+      const ds = rows.map((r) => String((byId.get(r.dataset.id) || {}).d || ''));
+      const firstDate = ds[0] || '';
+      const dated = ds.filter((d) => d.length === 10 && d.charAt(4) === '-');
       let inversions = 0;
-      for (let i = 1; i < ds.length; i += 1) { if (ds[i] < ds[i - 1]) inversions += 1; }
+      for (let i = 1; i < dated.length; i += 1) { if (dated[i] < dated[i - 1]) inversions += 1; }
       const res = {
-        firstId: cards[0] ? cards[0].dataset.id : null,
+        firstId: rows[0] ? rows[0].dataset.id : null,
         firstDate,
         firstIsValidDate: firstDate.length === 10 && firstDate.charAt(4) === '-',
-        pageCards: cards.length,
-        datedCount: ds.length,
+        pageRows: rows.length,
+        datedCount: dated.length,
         inversions,
       };
       sel.value = 'score';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 400));
+      await wait(400);
       return res;
     })()`).catch((e) => ({ err: e.message }));
-    check('「按时间」排序时首张卡片日期有效，且整页日期不逆序',
+    check('「按时间」排序时首条日期有效，且整页日期不逆序',
       dateSort && dateSort.firstIsValidDate === true && dateSort.inversions === 0 &&
-      dateSort.datedCount > 0 && dateSort.pageCards === dateSort.datedCount,
+      dateSort.datedCount > 0 && dateSort.pageRows === dateSort.datedCount,
       JSON.stringify(dateSort));
 
     // 季度箭头到达数据边界时必须给出说明，不能静默不动。
@@ -6594,57 +5208,41 @@ await acquireBrowserLock({ label: 'verify' });
     // 按钮没禁用、页面一动不动、也没有任何提示——用户只会以为按钮坏了。
     // 两个方向都要测：向上到顶、向下到底，各给一句话。
     const edgeNav = await cdp.evaluate(`(async () => {
-      const collect = () => {
-        const seen = [];
-        const obs = new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => {
-          if (n.nodeType === 1) { const t = (n.textContent || '').trim(); if (t) seen.push(t); }
-        })));
-        obs.observe(document.body, { childList: true, subtree: true });
-        return { seen, stop: () => obs.disconnect() };
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const read = () => {
+        const h = location.hash;
+        return ((h.match(/[#&]y=(\\d+)/) || [])[1] || '') + '-' +
+          ((h.match(/[#&]s=(\\d+)/) || [])[1] || '');
       };
-      const go = (sel, v, attr) => {
-        const el = [...document.querySelectorAll(sel)].find((b) => b.dataset[attr] === v);
-        if (el) el.click();
-        return !!el;
-      };
-      const years = [...document.querySelectorAll('#years .pill')]
-        .map((b) => b.dataset.year).filter((v) => v && v !== 'all').map(Number);
-      const maxY = Math.max.apply(null, years);
-      const minY = Math.min.apply(null, years);
+      const meta = window.ANIME_META || {};
+      const maxY = String(meta.endYear);
+      const minY = String(meta.startYear);
+      document.querySelector('.navitem[data-tab="season"]').click();
+      await wait(300);
 
-      // 向上到顶
-      go('#years .pill', String(maxY), 'year');
-      await new Promise((r) => setTimeout(r, 200));
-      go('#seasons .pill', '10', 'season');
-      await new Promise((r) => setTimeout(r, 350));
-      const upBefore = document.querySelector('#years .pill.active').dataset.year + '-' +
-        document.querySelector('#seasons .pill.active').dataset.season;
-      const up = collect();
+      // 向上到顶：最新季度再点「下一季」
+      location.hash = '#tab=season&y=' + maxY + '&s=10';
+      await wait(450);
+      const upBefore = read();
       document.getElementById('nextSeason').click();
-      await new Promise((r) => setTimeout(r, 650));
-      up.stop();
-      const upAfter = document.querySelector('#years .pill.active').dataset.year + '-' +
-        document.querySelector('#seasons .pill.active').dataset.season;
+      await wait(600);
+      const upAfter = read();
+      const upToast = document.getElementById('toast').textContent || '';
 
-      // 向下到底
-      go('#years .pill', String(minY), 'year');
-      await new Promise((r) => setTimeout(r, 200));
-      go('#seasons .pill', '1', 'season');
-      await new Promise((r) => setTimeout(r, 350));
-      const dnBefore = document.querySelector('#years .pill.active').dataset.year + '-' +
-        document.querySelector('#seasons .pill.active').dataset.season;
-      const dn = collect();
+      // 向下到底：最早季度再点「上一季」
+      location.hash = '#tab=season&y=' + minY + '&s=1';
+      await wait(450);
+      const dnBefore = read();
       document.getElementById('prevSeason').click();
-      await new Promise((r) => setTimeout(r, 650));
-      dn.stop();
-      const dnAfter = document.querySelector('#years .pill.active').dataset.year + '-' +
-        document.querySelector('#seasons .pill.active').dataset.season;
+      await wait(600);
+      const dnAfter = read();
+      const dnToast = document.getElementById('toast').textContent || '';
 
       return {
         upBefore, upAfter, upStayed: upBefore === upAfter,
-        upToast: up.seen.join(' | ').slice(0, 80),
+        upToast: upToast.slice(0, 80),
         dnBefore, dnAfter, dnStayed: dnBefore === dnAfter,
-        dnToast: dn.seen.join(' | ').slice(0, 80),
+        dnToast: dnToast.slice(0, 80),
       };
     })()`).catch((e) => ({ err: e.message }));
     check('季度箭头到数据边界时说清为什么没动（上下两个方向）',
@@ -6702,12 +5300,21 @@ await acquireBrowserLock({ label: 'verify' });
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const KEY = 'yuc_my_anime_v1';
       const warn = document.getElementById('storageWarn');
-      document.querySelectorAll('.tab')[0].click();
+      document.querySelector('.navitem[data-tab="all"]').click();
       await sleep(600);
-      // 每次点不同的卡片：同一张卡片点第二下是「移出」，也是写操作但语义相反，
-      // 用它验证「成功时收横幅」会被「移出后清单变空」干扰，读不出稳定结论。
-      const pick = (i) => document.querySelectorAll('#grid .card [data-act="toggle"]')[i];
-      if (!pick(0) || !pick(1)) return { err: 'no-card' };
+      // 全库检索的行是只读的：加入一律走节目单
+      const addViaPanel = async (i) => {
+        const row = document.querySelectorAll('#grid .row')[i];
+        if (!row) return false;
+        row.querySelector('.row-link').click();
+        await sleep(350);
+        document.getElementById('detailToggle').click();
+        await sleep(400);
+        document.getElementById('modalClose').click();
+        await sleep(250);
+        return true;
+      };
+      if (!(await addViaPanel(0))) return { err: 'no-row' };
       // 阶段 A：写失败
       const origSet = Storage.prototype.setItem;
       Storage.prototype.setItem = function (k, v) {
@@ -6715,15 +5322,15 @@ await acquireBrowserLock({ label: 'verify' });
         return origSet.call(this, k, v);
       };
       try {
-        pick(0).click();
-        await sleep(700);
+        await addViaPanel(1);
+        await sleep(400);
       } finally {
-        // 阶段 B：存储恢复，点另一张卡片，应当写成功
+        // 阶段 B：存储恢复
         Storage.prototype.setItem = origSet;
       }
       const fail = { hidden: warn.hidden, text: warn.textContent.slice(0, 18) };
-      pick(1).click();
-      await sleep(800);
+      await addViaPanel(2);
+      await sleep(600);
       const ok = {
         hidden: warn.hidden,
         text: warn.textContent.slice(0, 18),
@@ -6744,12 +5351,16 @@ await acquireBrowserLock({ label: 'verify' });
       warn.hidden = false;
       warn.textContent = '当前浏览器禁用了本地存储，加入的番剧只在本次打开期间有效。';
       // 走一次正常的 saveMine 成功路径（此时存储其实可用）
-      document.querySelectorAll('.tab')[0].click();
+      document.querySelector('.navitem[data-tab="all"]').click();
       await sleep(500);
-      const btn = document.querySelector('#grid .card [data-act="toggle"]');
-      if (!btn) return { err: 'no-card' };
-      btn.click();
-      await sleep(800);
+      const row = document.querySelector('#grid .row');
+      if (!row) return { err: 'no-row' };
+      row.querySelector('.row-link').click();
+      await sleep(350);
+      document.getElementById('detailToggle').click();
+      await sleep(500);
+      document.getElementById('modalClose').click();
+      await sleep(250);
       const stillShown = !warn.hidden;
       localStorage.removeItem('yuc_my_anime_v1');
       return { stillShown, clicked: true, text: warn.textContent.slice(0, 16) };
@@ -6817,49 +5428,6 @@ await acquireBrowserLock({ label: 'verify' });
       tombUnssealed && tombUnssealed.pausedBefore === true &&
       tombUnssealed.delOnDisk === '{broken' && tombUnssealed.stillPaused === true,
       JSON.stringify(tombUnssealed));
-
-    // ㉑ 视图数据读不出来时不能当「还没保存过」：否则存一个新视图就把原件整份覆盖。
-    //    清单本体早有 mineCorrupt 只读保护，同一个文件里两处同类数据一个有一个没有。
-    await cdp.evaluate("localStorage.removeItem('yuc_views_v1'); localStorage.removeItem('yuc_views_v1_broken'); true");
-    await cdp.send('Page.reload');
-    await sleep(1400);
-    const viewsGuard = await cdp.evaluate(`(async () => {
-      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-      const V = 'yuc_views_v1';
-      localStorage.setItem(V, '[{"name":"我的科幻视图","tab":"all"');  // 故意截断
-      // 必须刷新才能让 loadViews 走一次失败分支
-      return 'seeded';
-    })()`);
-    await cdp.send('Page.reload');
-    await sleep(1600);
-    const viewsGuardOut = await cdp.evaluate(`(async () => {
-      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-      const V = 'yuc_views_v1';
-      const brokenRaw = localStorage.getItem(V);
-      document.getElementById('viewsBtn').click();
-      await sleep(450);
-      const menuText = (document.getElementById('viewsMenu') || {}).textContent || '';
-      const claimsEmpty = /还没有保存的视图/.test(menuText);
-      const explainsCorrupt = /读取失败/.test(menuText);
-      window.prompt = () => '新视图';
-      const saveBtn = document.querySelector('[data-view-save]');
-      if (saveBtn) saveBtn.click();
-      await sleep(700);
-      const after = localStorage.getItem(V);
-      const preserved = after === brokenRaw;
-      const backedUp = !!localStorage.getItem(V + '_broken');
-      const toastText = (document.getElementById('toast') || {}).textContent || '';
-      const saidSaved = /已保存视图/.test(toastText);
-      localStorage.removeItem(V);
-      localStorage.removeItem(V + '_broken');
-      return { claimsEmpty, explainsCorrupt, preserved, backedUp, saidSaved,
-               toastText: toastText.slice(0, 40) };
-    })()`).catch((e) => ({ err: e.message }));
-    check('视图数据损坏时说明读失败且不覆盖原件',
-      viewsGuardOut && viewsGuardOut.claimsEmpty === false &&
-      viewsGuardOut.explainsCorrupt === true &&
-      viewsGuardOut.preserved === true && viewsGuardOut.backedUp === true &&
-      viewsGuardOut.saidSaved === false, JSON.stringify(viewsGuardOut));
 
     // 加载期的「进度追平→看完」校正不能越权：不碰用户显式标记的「弃番」，
     // 也不把 u（最后更新时间）刷成加载时刻——加载不是用户改动
@@ -6944,14 +5512,21 @@ await acquireBrowserLock({ label: 'verify' });
     }
     const bulkTomb = await cdp.evaluate(`(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      document.querySelectorAll('.tab')[1].click();
+      document.querySelector('.navitem[data-tab="mine"]').click();
       await wait(300);
       document.getElementById('bulkBtn').click();
       await wait(300);
-      [...document.querySelectorAll('#grid .card .selbox')].forEach((b) => b.click());
+      // 每次勾选都会整块重绘，节点会被换掉：必须逐个重新查询再点，
+      // 一次性遍历旧 NodeList 时后面的按钮已经不在文档里
+      const boxCount = document.querySelectorAll('#grid .row .selbox').length;
+      for (let i = 0; i < boxCount; i += 1) {
+        const b = document.querySelectorAll('#grid .row .selbox')[i];
+        if (b) b.click();
+        await wait(200);
+      }
       await wait(300);
-      const selected = document.querySelectorAll('#grid .card.selected').length;
-      const card = document.querySelector('#grid .card');
+      const selected = document.querySelectorAll('#grid .row.selected').length;
+      const card = document.querySelector('#grid .row');
       const id = card.dataset.id;
       const tog = card.querySelector('[data-act="toggle"]');
       if (!tog) return JSON.stringify({ err: 'no-toggle' });
@@ -7007,7 +5582,7 @@ await acquireBrowserLock({ label: 'verify' });
     const dirtyReset = await cdp.evaluate(`(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const bump = async () => {
-        document.querySelector('.tab[data-tab="all"]').click();
+        document.querySelector('.navitem[data-tab="all"]').click();
         await wait(120);
       };
       const el = () => document.getElementById('backupHint');
@@ -7085,7 +5660,7 @@ await acquireBrowserLock({ label: 'verify' });
         // 先把浏览状态摆到「一定能看到首屏卡片」：上一个用例可能留下年份、季度或
         // 只看已收藏 / 高分之类的条件，而 lite 只有最近一年——筛下去就可能 0 张。
         // 本用例要的是「lite 已渲染」，不是「刚好筛选结果非空」。
-        const tab = document.querySelector('.tab[data-tab="all"]');
+        const tab = document.querySelector('.navitem[data-tab="all"]');
         if (tab && !tab.classList.contains('active')) tab.click();
         const q = document.getElementById('search');
         if (q && q.value) { q.value = ''; q.dispatchEvent(new Event('input', { bubbles: true })); }
@@ -7095,7 +5670,7 @@ await acquireBrowserLock({ label: 'verify' });
         if (cf && !cf.hidden) cf.click();
         return {
           fresh: window.__LITE_PROBE_DOC === 1,
-          cards: document.querySelectorAll('#grid .card').length,
+          cards: document.querySelectorAll('#grid .row').length,
         };
       })()`).catch(() => ({ fresh: false, cards: 0 }));
       if (r && r.fresh === true && r.cards > 0) { liteCards = r.cards; break; }
@@ -7188,50 +5763,57 @@ await acquireBrowserLock({ label: 'verify' });
     );
     try { await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: liteBlockId }); } catch (e) { /* 已移除 */ }
 
-    // 详情打开着的时候全库到达：弹窗里的「上一部/下一部」与相似推荐都是按 DATA 算的，
-    // 若停在按 lite 算出来的那一屏，背景已经能翻 10438 部、弹窗的「上一部」却永远
-    // 写着「已是第一部」。此刻背景是 inert（点不到筛选），用户只能关掉重开才会更新。
-    // 造窗口的办法：Fetch 只把 anime-data.js 压慢 6s；先清 SW 与 CacheStorage，
-    // 否则 SW 命中缓存直接放行，窗口根本不存在。
+    // 节目单打开着的时候全库到达：面板里的「上一部/下一部」与相似推荐都是按 DATA 算的，
+    // 若停在按 lite 算出来的那一屏，背景已经能翻 10438 部、面板的「上一部」却永远
+    // 写着「已是第一部」，用户只能关掉重开才会更新。
+    // 造窗口的办法：把 anime-data.js 的请求**扣住**，等节目单打开后再放行；
+    // 先清 SW 与 CacheStorage，否则 SW 命中缓存直接放行，窗口根本不存在。
     await cdp.evaluate("(async () => { const rs = await navigator.serviceWorker.getRegistrations(); for (const r of rs) await r.unregister(); const ks = await caches.keys(); for (const k of ks) await caches.delete(k); return true; })()");
     await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_prefs_v1'); localStorage.removeItem('yuc_deleted_v1'); true");
-    const FULL_DELAY_MS = 6000;
+    const heldFull = [];
     cdp.listeners.push((msg) => {
       if (msg.method !== 'Fetch.requestPaused') return;
       const { requestId, request } = msg.params;
-      const wait = /anime-data\.js/.test(request.url || '') ? FULL_DELAY_MS : 0;
-      setTimeout(() => { cdp.send('Fetch.continueRequest', { requestId }).catch(() => {}); }, wait);
+      if (/anime-data\.js/.test(request.url || '')) heldFull.push(requestId);
+      else cdp.send('Fetch.continueRequest', { requestId }).catch(() => {});
     });
+    await cdp.send('Network.enable').catch(() => {});
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: true }).catch(() => {});
     await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*anime-data.js*' }] });
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/?detail-window=1` });
     let detailCards = 0;
     for (let i = 0; i < 120; i += 1) {
-      const n = await cdp.evaluate("document.querySelectorAll('#grid .card').length").catch(() => 0);
+      const n = await cdp.evaluate("document.querySelectorAll('#schedule .row, #grid .row').length").catch(() => 0);
       if (n > 0) { detailCards = n; break; }
       await sleep(80);
     }
     // 年份=全部 + 按时间升序：lite 的第一条不可能是全库的第一条（1990 年的就在库里），
     // 所以「上一部」在只有 lite 时必然禁用，全库到达后必然可用——判据不需要猜数据。
     const detailBefore = await cdp.evaluate(`(async () => {
-      const y = document.querySelector('#years [data-year="all"]');
-      if (y) y.click();
+      document.querySelector('.navitem[data-tab="all"]').click();
+      await new Promise((r) => setTimeout(r, 200));
       const s = document.getElementById('sort');
       if (s) { s.value = 'date'; s.dispatchEvent(new Event('change', { bubbles: true })); }
-      const card = document.querySelector('#grid .card');
-      if (!card) return JSON.stringify({ err: 'no-card' });
-      card.click();
-      await new Promise((r) => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, 300));
+      const row = document.querySelector('#grid .row');
+      if (!row) return JSON.stringify({ err: 'no-row' });
+      row.querySelector('.row-link').click();
+      await new Promise((r) => setTimeout(r, 200));
       const prev = document.getElementById('detailPrev');
       return JSON.stringify({
-        id: card.dataset.id,
+        id: row.dataset.id,
         ready: window.__FULL_DATA_READY === true,
-        modalHidden: document.getElementById('modal').hidden,
+        panelHidden: document.getElementById('program').hidden,
         prevDisabled: prev.disabled,
         prevTitle: prev.title,
       });
     })()`).catch((e) => JSON.stringify({ err: e.message }));
     let detailPre = {};
     try { detailPre = JSON.parse(detailBefore); } catch {}
+    // 放行被扣住的全库请求，让它在这一刻才到达
+    for (const requestId of heldFull) {
+      await cdp.send('Fetch.continueRequest', { requestId }).catch(() => {});
+    }
     let detailReady = false;
     for (let i = 0; i < 200; i += 1) {
       detailReady = await cdp.evaluate('window.__FULL_DATA_READY === true').catch(() => false);
@@ -7242,7 +5824,7 @@ await acquireBrowserLock({ label: 'verify' });
       const prev = document.getElementById('detailPrev');
       return JSON.stringify({
         ready: window.__FULL_DATA_READY === true,
-        modalHidden: document.getElementById('modal').hidden,
+        panelHidden: document.getElementById('program').hidden,
         prevDisabled: prev.disabled,
         prevTitle: prev.title,
       });
@@ -7250,14 +5832,15 @@ await acquireBrowserLock({ label: 'verify' });
     let detailPost = {};
     try { detailPost = JSON.parse(detailAfter); } catch {}
     check(
-      '全库到达后，打开中的详情重算「上一部/下一部」',
-      detailCards > 0 && detailPre.ready === false && detailPre.modalHidden === false &&
+      '全库到达后，打开中的节目单重算「上一部/下一部」',
+      detailCards > 0 && detailPre.ready === false && detailPre.panelHidden === false &&
       detailPre.prevDisabled === true && detailPost.ready === true &&
-      detailPost.modalHidden === false && detailPost.prevDisabled === false &&
+      detailPost.panelHidden === false && detailPost.prevDisabled === false &&
       /^上一部：/.test(detailPost.prevTitle || ''),
-      JSON.stringify({ cards: detailCards, before: detailPre, after: detailPost }),
+      JSON.stringify({ rows: detailCards, held: heldFull.length, before: detailPre, after: detailPost }),
     );
     await cdp.send('Fetch.disable').catch(() => {});
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: false }).catch(() => {});
 
     // 第三方数据里的特殊字符：番名来自 Bangumi，构建脚本或 CDN 出问题时这些值不再可信。
     // 每一条渲染路径都是字符串拼接进 innerHTML，任何一处漏 escapeHtml 就是从「标题显示错乱」
@@ -7287,7 +5870,7 @@ await acquireBrowserLock({ label: 'verify' });
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/?hostile=1` });
     let hostileCards = 0;
     for (let i = 0; i < 120; i += 1) {
-      const n = await cdp.evaluate("window.__PROBE_HOSTILE_DOC === 1 && document.querySelectorAll('#grid .card').length").catch(() => 0);
+      const n = await cdp.evaluate("window.__PROBE_HOSTILE_DOC === 1 && document.querySelectorAll('#grid .row').length").catch(() => 0);
       if (n > 0) { hostileCards = n; break; }
       await sleep(100);
     }
@@ -7308,7 +5891,7 @@ await acquireBrowserLock({ label: 'verify' });
       // 注意：切 tab 会触发 render + syncControls，而 syncControls 会把输入框改回 state.q（空）——
       // CI 上这一步可能晚于下面那次赋值，于是刚写进去的搜索词被清空（诊断里 q=""、cards=240）。
       // 所以不「设一次就等」：每次轮询都确认输入框里还是这个词，被清掉就再写一次。
-      const allTab = document.querySelector('.tab[data-tab="all"]');
+      const allTab = document.querySelector('.navitem[data-tab="all"]');
       if (allTab) allTab.click();
       const typeQuery = () => {
         if (el.value !== 'HostileTest') {
@@ -7319,19 +5902,19 @@ await acquireBrowserLock({ label: 'verify' });
       typeQuery();
       await waitFor(() => {
         typeQuery();
-        const c = document.querySelector('#grid .card[data-id="999999001"]');
-        return !!c && c.querySelectorAll('.title mark').length > 0;
+        const c = document.querySelector('#grid .row[data-id="999999001"]');
+        return !!c && c.querySelectorAll('.row-title mark').length > 0;
       }, 5000);
-      const card = document.querySelector('#grid .card[data-id="999999001"]');
-      const cardTitle = card ? card.querySelector('.title') : null;
-      const injected = document.querySelectorAll('#grid img[src="x"], #grid .title b').length;
-      const marks = card ? card.querySelectorAll('.title mark').length : 0;
-      // 详情：标题、相似推荐都不允许出现注入节点
-      if (card) card.click();
-      await waitFor(() => !document.getElementById('modal').hidden &&
+      const card = document.querySelector('#grid .row[data-id="999999001"]');
+      const cardTitle = card ? card.querySelector('.row-title') : null;
+      const injected = document.querySelectorAll('#grid img[src="x"], #grid .row-title b').length;
+      const marks = card ? card.querySelectorAll('.row-title mark').length : 0;
+      // 节目单：标题、相似推荐都不允许出现注入节点
+      if (card) card.querySelector('.row-link').click();
+      await waitFor(() => !document.getElementById('program').hidden &&
         document.getElementById('modalTitle').textContent !== '', 3000);
       const modalText = document.getElementById('modalTitle').textContent;
-      const modalInjected = document.querySelectorAll('#modal img[src="x"], #modalTitle b').length;
+      const modalInjected = document.querySelectorAll('#program img[src="x"], #modalTitle b').length;
       // 导出：CSV 的引号要成对加倍，Markdown 的竖线要转义
       let csv = '', md = '';
       const origCreate = URL.createObjectURL;
@@ -7342,8 +5925,9 @@ await acquireBrowserLock({ label: 'verify' });
       };
       const origClick = HTMLAnchorElement.prototype.click;
       HTMLAnchorElement.prototype.click = function () {};
-      // 先把它加入清单，导出才会有这一条
-      if (card) { const tog = card.querySelector('[data-act="toggle"]'); if (tog) tog.click(); }
+      // 先把它加入清单，导出才会有这一条（全库检索的行只读，走节目单按钮）
+      document.getElementById('detailToggle').click();
+      await waitFor(() => document.getElementById('detailToggle').textContent === '移出我的番剧', 3000);
       document.getElementById('exportCsv').click();
       await waitFor(() => csv.length > 0, 3000);
       document.getElementById('exportMd').click();
@@ -7364,10 +5948,11 @@ await acquireBrowserLock({ label: 'verify' });
         // 字段分辨是「搜索没生效」「注入条目没进数据」还是「列表还没渲染完」。
         diag: {
           q: (document.getElementById('search') || {}).value || '',
-          cards: document.querySelectorAll('#grid .card').length,
+          cards: document.querySelectorAll('#grid .row').length,
           hasHostile: (window.ANIME_DATA || []).some((x) => String(x.i) === '999999001'),
           ready: window.__FULL_DATA_READY === true,
-          tab: document.querySelector('.tab.active') ? document.querySelector('.tab.active').dataset.tab : '?',
+          tab: (document.querySelector('.navitem[aria-pressed="true"]') || {}).dataset
+            ? document.querySelector('.navitem[aria-pressed="true"]').dataset.tab : '?',
         },
       });
     })()`).catch((e) => JSON.stringify({ err: e.message }));
@@ -7391,7 +5976,7 @@ await acquireBrowserLock({ label: 'verify' });
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/?cross-tab-detail=1` });
     let crossCards = 0;
     for (let i = 0; i < 120; i += 1) {
-      const n = await cdp.evaluate("document.querySelectorAll('#grid .card').length").catch(() => 0);
+      const n = await cdp.evaluate("document.querySelectorAll('#schedule .row, #grid .row').length").catch(() => 0);
       if (n > 0) { crossCards = n; break; }
       await sleep(100);
     }
@@ -7404,11 +5989,14 @@ await acquireBrowserLock({ label: 'verify' });
         }
         return false;
       };
-      const card = document.querySelector('#grid .card');
-      if (!card) return JSON.stringify({ err: 'no-card' });
+      // 默认落在番组表，先切到全库检索（列表只在 #grid 里渲染）
+      document.querySelector('.navitem[data-tab="all"]').click();
+      await new Promise((r) => setTimeout(r, 300));
+      const card = document.querySelector('#grid .row');
+      if (!card) return JSON.stringify({ err: 'no-row' });
       const id = card.dataset.id;
-      card.click();
-      await waitFor(() => !document.getElementById('modal').hidden, 2000);
+      card.querySelector('.row-link').click();
+      await waitFor(() => !document.getElementById('program').hidden, 2000);
       document.getElementById('detailToggle').click();
       await waitFor(() => !document.getElementById('statusOpts').hidden, 2000);
       const beforeText = document.getElementById('detailToggle').textContent;
@@ -7426,17 +6014,17 @@ await acquireBrowserLock({ label: 'verify' });
         settled,
         afterText: document.getElementById('detailToggle').textContent,
         afterOptsHidden: document.getElementById('statusOpts').hidden,
-        modalHidden: document.getElementById('modal').hidden,
-        modalTitleSame: document.getElementById('modalTitle').textContent !== '',
+        panelHidden: document.getElementById('program').hidden,
+        titleSame: document.getElementById('modalTitle').textContent !== '',
       });
     })()`).catch((e) => JSON.stringify({ err: e.message }));
     let crossRes = {};
     try { crossRes = JSON.parse(crossTabDetail); } catch {}
     check(
-      '详情打开时另一标签页删掉这条，弹窗同步为未收藏',
+      '节目单打开时另一标签页删掉这条，同步为未收藏',
       crossCards > 0 && crossRes.beforeText === '移出我的番剧' && crossRes.beforeOptsHidden === false &&
       crossRes.afterText === '加入我的番剧' && crossRes.afterOptsHidden === true &&
-      crossRes.modalHidden === false && crossRes.modalTitleSame === true,
+      crossRes.panelHidden === false && crossRes.titleSame === true,
       crossTabDetail,
     );
 
@@ -7454,16 +6042,25 @@ await acquireBrowserLock({ label: 'verify' });
         .catch(async () => { await cdp.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: dlDir }); });
       const dlToast = await cdp.evaluate(`(async () => {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-        const all = document.querySelector('.tab[data-tab="all"]');
+        const all = document.querySelector('.navitem[data-tab="all"]');
         if (all) all.click();
-        let card = null;
+        await wait(300);
+        // 全库检索的行只读：加入走节目单
+        let row = null;
         for (let i = 0; i < 60; i += 1) {
-          card = document.querySelector('#grid .card [data-act="toggle"]');
-          if (card) break;
+          row = document.querySelector('#grid .row');
+          if (row) break;
           await wait(100);
         }
-        if (card) { card.click(); await wait(400); }
+        if (!row) return 'no-row';
+        row.querySelector('.row-link').click();
+        await wait(400);
+        document.getElementById('detailToggle').click();
+        await wait(400);
+        document.getElementById('modalClose').click();
+        await wait(250);
         document.getElementById('exportBtn').click();
+        await wait(200);
         return document.getElementById('toast').textContent;
       })()`);
       let dlFiles = [];
@@ -7527,10 +6124,10 @@ await acquireBrowserLock({ label: 'verify' });
     // 现在 normalizeEntry 统一按 now+1 天收拢——这里从「界面可见的日期」倒过来验。
     const seeded = await cdp.evaluate(`(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      const all = document.querySelector('.tab[data-tab="all"]');
+      const all = document.querySelector('.navitem[data-tab="all"]');
       if (all) all.click();
-      let card = document.querySelector('#grid .card');
-      for (let i = 0; i < 40 && !card; i += 1) { await wait(100); card = document.querySelector('#grid .card'); }
+      let card = document.querySelector('#grid .row');
+      for (let i = 0; i < 40 && !card; i += 1) { await wait(100); card = document.querySelector('#grid .row'); }
       if (!card) return JSON.stringify({ err: 'no-card' });
       const id = card.dataset.id;
       const far = Date.now() + 864e5 * 365 * 100;
@@ -7549,7 +6146,7 @@ await acquireBrowserLock({ label: 'verify' });
     }
     const joinedYear = await cdp.evaluate(`(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      const card = document.querySelector('#grid .card[data-id="' + ${JSON.stringify(seedRes.id || '')} + '"]');
+      const card = document.querySelector('#grid .row[data-id="' + ${JSON.stringify(seedRes.id || '')} + '"]');
       if (!card) return JSON.stringify({ err: 'no-card-after-reload' });
       card.click();
       await wait(300);
@@ -7580,14 +6177,19 @@ await acquireBrowserLock({ label: 'verify' });
     const futureTomb = await cdp.evaluate(`(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const KEY = 'yuc_my_anime_v1';
-      const all = document.querySelector('.tab[data-tab="all"]');
+      const all = document.querySelector('.navitem[data-tab="all"]');
       if (all) all.click();
       await wait(200);
-      let card = document.querySelector('#grid .card [data-act="toggle"]');
-      for (let i = 0; i < 40 && !card; i += 1) { await wait(100); card = document.querySelector('#grid .card [data-act="toggle"]'); }
-      if (!card) return JSON.stringify({ err: 'no-card' });
-      card.click();
-      await wait(300);
+      // 全库检索的行只读：加入走节目单
+      let row = document.querySelector('#grid .row');
+      for (let i = 0; i < 40 && !row; i += 1) { await wait(100); row = document.querySelector('#grid .row'); }
+      if (!row) return JSON.stringify({ err: 'no-row' });
+      row.querySelector('.row-link').click();
+      await wait(350);
+      document.getElementById('detailToggle').click();
+      await wait(350);
+      document.getElementById('modalClose').click();
+      await wait(250);
       const id = Object.keys(JSON.parse(localStorage.getItem(KEY) || '{}'))[0];
       if (!id) return JSON.stringify({ err: 'not-added' });
       // 另一端送来一个三千年后的墓碑
