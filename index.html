@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-ty3hCEuxOGPJxc7n6kVoIiJ4PLuUB8V8TmF/SkM+9GU=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-/3EHAvOXwGPlzPMirAitk0dlGnhCZ+l63J0gXkRmX4I=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -51,6 +51,9 @@
     --rule-soft: #c9c3b6;
     --vermilion: #b52f26;
     --indigo: #2f4858;
+
+    /* 极淡纸纹：只给「无封面」占位用（细横纹，6% 墨）。全站 background-image 被清零，这里必须带 !important 才生效 */
+    --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='5' height='5'%3E%3Cpath d='M0 4.5h5' stroke='%231a1a1a' stroke-opacity='.06' stroke-width='1'/%3E%3C/svg%3E");
 
     --font-serif: "Noto Serif SC", "Songti SC", "Source Han Serif SC", SimSun, serif;
     --font-sans: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif;
@@ -121,7 +124,7 @@
   .statusrow .pill.active .n { color: var(--vermilion); }
 
   /* 报头：刊名 / 一级入口 / 工具栏 */
-  .masthead { display: flex; align-items: baseline; gap: 22px; padding: 14px 0 10px; flex-wrap: wrap; }
+  .masthead { display: flex; align-items: baseline; gap: 26px; padding: 14px 0 10px; flex-wrap: wrap; }
   .masthead-name {
     margin: 0;
     font-family: var(--font-serif);
@@ -131,22 +134,28 @@
     color: var(--ink);
     white-space: nowrap;
   }
-  .nav { display: flex; gap: 18px; align-items: baseline; }
+  /* 主导航是版面上唯一的一级入口：字号最大、墨色，激活项朱红加粗 + 2px 下划线 */
+  .nav { display: flex; gap: 24px; align-items: baseline; }
   .navitem {
     border: 0;
     border-bottom: 2px solid transparent;
     background: transparent;
-    padding: 4px 0;
+    padding: 6px 0;
     font: inherit;
-    font-size: 15px;
-    color: var(--ink-2);
+    font-size: 16px;
+    color: var(--ink);
     cursor: pointer;
   }
-  .navitem:hover { color: var(--ink); }
-  .navitem[aria-pressed="true"] { color: var(--vermilion); border-bottom-color: var(--vermilion); font-weight: 600; }
-  .navcount { margin-left: 5px; font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); }
-  .toolbar { margin-left: auto; display: flex; flex-wrap: wrap; gap: 14px; }
-  .tool { border: 0; background: transparent; padding: 4px 0; font: inherit; font-size: 12.5px; color: var(--ink-2); cursor: pointer; }
+  .navitem:hover { color: var(--vermilion); }
+  .navitem[aria-pressed="true"] { color: var(--vermilion); border-bottom-color: var(--vermilion); font-weight: 700; }
+  .navcount { margin-left: 5px; font-family: var(--font-mono); font-size: 12px; font-weight: 400; color: var(--ink-2); }
+  /* 工具栏：按 数据 / 同步 / 系统 分三组，组间一条细竖线，组名用等宽小字，工具本身降权 */
+  .toolbar { margin-left: auto; display: flex; flex-wrap: wrap; align-items: baseline; }
+  .toolgroup { display: flex; align-items: baseline; gap: 12px; padding: 0 14px; border-left: 1px solid var(--rule-soft); }
+  .toolgroup:first-child { border-left: 0; padding-left: 0; }
+  .toolgroup:last-child { padding-right: 0; }
+  .toolgroup-label { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; color: var(--ink-2); white-space: nowrap; }
+  .tool { border: 0; background: transparent; padding: 4px 0; font: inherit; font-size: 12px; color: var(--ink-2); cursor: pointer; white-space: nowrap; }
   .tool:hover { color: var(--vermilion); }
 
   /* hidden 属性必须压过组件自己的 display：旧版给 .edition/.filters/.schedule 都写了 display */
@@ -185,8 +194,8 @@
   /* 条目行：线代卡片，没有盒子 */
   .row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-bottom: 1px solid var(--rule-soft); }
   .row:hover { background: var(--paper-2); }
-  .row .thumb { flex: 0 0 auto; width: 44px; height: 60px; background: var(--paper-2); overflow: hidden; }
-  .row .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .row .thumb { flex: 0 0 auto; width: 44px; height: 60px; background: var(--paper-2); overflow: hidden; position: relative; }
+  .row .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; position: relative; z-index: 1; }
   .row .row-main { flex: 1 1 auto; min-width: 0; }
   .row .row-title { font-family: var(--font-serif); font-size: 14px; line-height: 1.4; color: var(--ink); }
   .row .row-sub { font-size: 12px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -692,6 +701,82 @@
   }
   #toast button:hover { border-color: var(--vermilion); color: var(--vermilion); }
 
+  /* ===== 2026-12-12 视觉修正：番组表密度 / 列表用满版心 / 无封面占位 ===== */
+
+  /* ① 七栏放送表：单元格降到「标题（最多 2 行）+ 一行 meta」。
+        日文原名不再占一行，移到 hover（标题 title 属性）与右侧节目单；
+        标题区恒为 2 行高，整栏行高节奏统一（44×60 封面 + 8px 上下留白 = 每行同高）。 */
+  #schedule .row { gap: 8px; }
+  #schedule .row .row-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    line-height: 1.4;
+    min-height: 2.8em;
+    max-height: 2.8em;
+  }
+  #schedule .row .row-sub { display: none; }
+  #schedule .row .row-meta { flex-wrap: nowrap; gap: 6px; overflow: hidden; }
+  #schedule .row .row-num { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #schedule .row .mark { flex: 0 0 auto; margin-left: auto; }
+
+  /* ② 列表（全库检索 / 我的番剧）：次要 meta 放进右侧定宽数字栏并右对齐，
+        宽度被用起来，不再是左三分之一有字、右边大片空纸。 */
+  #grid .row .row-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(240px, 26%, 340px);
+    grid-template-areas: "title meta" "sub meta";
+    column-gap: 24px;
+    align-items: start;
+  }
+  #grid .row .row-title { grid-area: title; }
+  #grid .row .row-sub { grid-area: sub; }
+  #grid .row .row-meta {
+    grid-area: meta;
+    align-self: center;
+    justify-self: end;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    text-align: right;
+    gap: 10px;
+    min-width: 0;
+  }
+  #grid .row .row-num { white-space: nowrap; }
+
+  /* ③ 无封面 / 封面加载失败：细线框 + 居中的标题首字 + 极淡纸纹。
+        封面图 z-index 在上，载入后完全盖住这两层，所以只有缺图时才看得见——
+        失败态看起来是设计，而不是一个坏掉的矩形。 */
+  .row .thumb::before,
+  .detail-cover::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border: 1px solid var(--rule-soft);
+    background-image: var(--paper-grain) !important;
+    z-index: 0;
+    pointer-events: none;
+  }
+  .row .thumb::after,
+  .detail-cover::after {
+    content: attr(data-glyph);
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    font-family: var(--font-serif);
+    font-size: 20px;
+    line-height: 1;
+    color: var(--ink-2);
+    z-index: 0;
+    pointer-events: none;
+  }
+  .detail-cover { position: relative; }
+  .detail-cover::after { font-size: 40px; }
+  .detail-cover img { position: relative; z-index: 1; }
+  /* 「无封面」字样退到框底当图注，居中位置让给首字 */
+  .detail-cover > span { align-self: end; padding-bottom: 8px; font-size: 11px; }
+
   /* 触屏与窄屏 */
   @media (max-width: 640px), (pointer: coarse) {
     .btn { min-height: 44px; }
@@ -711,6 +796,12 @@
     .status-opts button { height: 34px; font-size: 12.5px; }
     .modal-actions .btn { height: 32px; }
     .totop { right: max(14px, env(safe-area-inset-right, 0px)); width: 36px; height: 36px; }
+    /* 窄屏报头：工具栏组名与组间竖线收起，只留分组后的间距，避免粘性报头吃掉一屏 */
+    .masthead { gap: 14px; }
+    .nav { gap: 16px; }
+    .toolgroup-label { display: none; }
+    .toolgroup { border-left: 0; padding: 0 12px 0 0; gap: 10px; }
+    .toolgroup:last-child { padding-right: 0; }
   }
 
   @media (max-width: 900px) {
@@ -719,6 +810,9 @@
     .schedule { grid-template-columns: minmax(0, 1fr); }
     .schedule .col { border-left: 1px solid var(--rule-soft); }
     .program { position: static; max-height: none; border-left: 0; border-top: 2px solid var(--rule); padding: 16px 0; }
+    /* 单栏版面下没有横向空间可分：列表 meta 回到标题下方，左对齐 */
+    #grid .row .row-main { display: flex; flex-direction: column; gap: 2px; }
+    #grid .row .row-meta { justify-content: flex-start; text-align: left; flex-wrap: wrap; gap: 8px; }
   }
 
   @keyframes loadslide {
@@ -740,14 +834,23 @@
         <button class="navitem" type="button" data-tab="all" aria-pressed="false">全库检索</button>
       </nav>
       <div class="toolbar" id="toolbar" role="group" aria-label="工具">
-        <button class="tool" type="button" data-tool="export-json">导出 JSON</button>
-        <button class="tool" type="button" data-tool="export-csv">导出 CSV</button>
-        <button class="tool" type="button" data-tool="export-md">导出 Markdown</button>
-        <button class="tool" type="button" data-tool="import">导入备份</button>
-        <button class="tool" type="button" data-tool="sync">云同步</button>
-        <button class="tool" type="button" data-tool="settings">设置</button>
-        <button class="tool" type="button" data-tool="check-update">检查更新</button>
-        <button class="tool" type="button" id="helpBtn" data-tool="help">帮助</button>
+        <div class="toolgroup" role="group" aria-label="数据">
+          <span class="toolgroup-label">数据</span>
+          <button class="tool" type="button" data-tool="export-json">导出 JSON</button>
+          <button class="tool" type="button" data-tool="export-csv">导出 CSV</button>
+          <button class="tool" type="button" data-tool="export-md">导出 Markdown</button>
+          <button class="tool" type="button" data-tool="import">导入备份</button>
+        </div>
+        <div class="toolgroup" role="group" aria-label="同步">
+          <span class="toolgroup-label">同步</span>
+          <button class="tool" type="button" data-tool="sync">云同步</button>
+        </div>
+        <div class="toolgroup" role="group" aria-label="系统">
+          <span class="toolgroup-label">系统</span>
+          <button class="tool" type="button" data-tool="settings">设置</button>
+          <button class="tool" type="button" data-tool="check-update">检查更新</button>
+          <button class="tool" type="button" id="helpBtn" data-tool="help">帮助</button>
+        </div>
       </div>
     </div>
     <div class="offlinebar" id="offlineBar" hidden><span>当前处于离线状态，封面与全库数据可能无法加载；已保存的追番清单仍可正常使用。</span><button class="offline-retry" id="offlineRetry" type="button">重试加载</button></div>
@@ -2426,6 +2529,17 @@
     return escapeHtml(url.replace('/r/400/', '/r/200/')) + ' 200w, ' + escapeHtml(url) + ' 400w';
   }
 
+  // 无封面占位用的字形：取标题首字（中日文取首字，拉丁取首字母大写；代理对取整字）。
+  // 只写进 .thumb / #detailCover 的 data-glyph，由 CSS ::after 渲染——失败态是设计，不是坏图。
+  function coverGlyph(title) {
+    var s = String(title || '').replace(/^\s+/, '');
+    if (!s) return '·';
+    var c = s.charAt(0);
+    var hi = c.charCodeAt(0);
+    if (hi >= 0xd800 && hi <= 0xdbff && s.length > 1) c = s.substr(0, 2);
+    return /[a-z]/.test(c) ? c.toUpperCase() : c;
+  }
+
   // 条目行：线代卡片。44×60 封面 + 明朝标题 + 等宽数字列 + 朱红在看标记。
   // 全库检索、我的番剧、番组表三处共用同一个模板，只有 opts 里的工具不同。
   function rowHtml(x, opts) {
@@ -2469,13 +2583,13 @@
       : '';
     // 插值处一律过 escapeHtml：id 实际全是数字，但「当前数据恰好干净」不是保证。
     return '<div class="row' + (selected ? ' selected' : '') + '" data-id="' + escapeHtml(id) + '">' +
-      '<span class="thumb">' +
+      '<span class="thumb" data-glyph="' + escapeHtml(coverGlyph(titleText)) + '">' +
         (x.img ? '<img loading="lazy" decoding="async" referrerpolicy="no-referrer" src="' + escapeHtml(x.img) + '"' +
           (coverSrcset(x.img) ? ' srcset="' + coverSrcset(x.img) + '" sizes="44px"' : '') +
           ' alt="">' : '') +
       '</span>' +
       '<span class="row-main">' +
-        '<a class="row-link row-title" href="#d=' + escapeHtml(id) + '">' + title + '</a>' +
+        '<a class="row-link row-title" href="#d=' + escapeHtml(id) + '"' + (sub ? ' title="' + escapeHtml(x.n) + '"' : '') + '>' + title + '</a>' +
         (sub ? '<span class="row-sub">' + sub + '</span>' : '') +
         '<span class="row-meta"><span class="row-num">' + escapeHtml(nums) + '</span>' + mark + '</span>' +
       '</span>' +
@@ -2982,6 +3096,7 @@
     var item = byId.get(id);
     if (!item) return;
     var collected = !!myMap[id];
+    $('detailCover').setAttribute('data-glyph', coverGlyph(item.cn || item.n || ''));
     $('detailCover').innerHTML = item.img
       ? '<img src="' + escapeHtml(item.img) + '"' +
         (coverSrcset(item.img) ? ' srcset="' + coverSrcset(item.img) + '" sizes="(max-width: 640px) 42vw, 220px"' : '') +
