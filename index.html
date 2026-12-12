@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-1E3Xeq/rlTAheINNV2YsfKRdZ/9Btp5JdZhFeUyNc6E=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-eeXMy8W7it5amQFzbk/+snjjK4+cWDytKboNSUQNQdU=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -149,14 +149,37 @@
   .navitem:hover { color: var(--vermilion); }
   .navitem[aria-pressed="true"] { color: var(--vermilion); border-bottom-color: var(--vermilion); font-weight: 700; }
   .navcount { margin-left: 5px; font-family: var(--font-mono); font-size: 12px; font-weight: 400; color: var(--ink-2); }
-  /* 工具栏：按 数据 / 同步 / 系统 分三组，组间一条细竖线，组名用等宽小字，工具本身降权 */
-  .toolbar { margin-left: auto; display: flex; flex-wrap: wrap; align-items: baseline; }
+  /* 工具栏：报头只留两个高频入口（云同步 / 设置），其余收进默认收起的「更多」折叠区。
+     开合用原生 <details>（不需要脚本），Esc 与点外部收起由下面一小段 JS 负责。 */
+  .toolbar { margin-left: auto; display: flex; flex-wrap: wrap; align-items: baseline; gap: 16px; }
   .toolgroup { display: flex; align-items: baseline; gap: 12px; padding: 0 14px; border-left: 1px solid var(--rule-soft); }
   .toolgroup:first-child { border-left: 0; padding-left: 0; }
   .toolgroup:last-child { padding-right: 0; }
   .toolgroup-label { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; color: var(--ink-2); white-space: nowrap; }
-  .tool { border: 0; background: transparent; padding: 4px 0; font: inherit; font-size: 12px; color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+  .tool { border: 0; background: transparent; padding: 4px 0; font: inherit; font-size: 13px; color: var(--ink-2); cursor: pointer; white-space: nowrap; }
   .tool:hover { color: var(--vermilion); }
+  .more { position: relative; }
+  .more-sum { display: inline-block; list-style: none; }
+  .more-sum::-webkit-details-marker { display: none; }
+  .more-sum::after { content: '▾'; margin-left: 5px; font-size: 10px; }
+  .more[open] > .more-sum { color: var(--vermilion); }
+  .more-panel {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 8px);
+    z-index: 40;
+    min-width: 236px;
+    padding: 10px 16px 12px;
+    background: var(--paper);
+    border: 1px solid var(--rule-soft);
+    border-top: 2px solid var(--rule);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .more-panel .toolgroup { border-left: 0; padding: 0; flex-wrap: wrap; gap: 4px 14px; }
+  .more-panel .toolgroup-label { display: inline-block; min-width: 3em; }
+  .more-panel .tool { padding: 5px 0; }
 
   /* hidden 属性必须压过组件自己的 display：旧版给 .edition/.filters/.schedule 都写了 display */
   [hidden] { display: none !important; }
@@ -751,16 +774,36 @@
   @container schedcol (max-width: 150px) { #schedule .row .row-title { font-size: 12px; } }
   @container schedcol (max-width: 120px) { #schedule .row .row-title { font-size: 11px; } }
 
-  /* ② 列表（全库检索 / 我的番剧）：次要 meta 放进右侧定宽数字栏并右对齐，
-        宽度被用起来，不再是左三分之一有字、右边大片空纸。 */
+  /* ② 列表（全库检索 / 我的番剧）：标题 → 点线引导 → 右侧 meta 三段铺满整行。
+        标题列与 meta 列都按内容取宽，中间剩下的宽度交给一条 1px 点线（ledger leader）：
+        行内不再出现「标题在左、meta 在千里之外」的大片空纸，也不再有定宽数字栏里
+        那段 meta 自己的空白。点线只画在列表里，七栏番组表不受影响。 */
   #grid .row .row-main {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(240px, 26%, 340px);
-    grid-template-areas: "title meta" "sub meta";
-    column-gap: 24px;
+    grid-template-columns: minmax(0, auto) minmax(24px, 1fr) minmax(0, auto);
+    grid-template-areas: "title leader meta" "sub sub meta";
+    column-gap: 10px;
     align-items: start;
   }
-  #grid .row .row-title { grid-area: title; }
+  /* 空盒子的基线取底边：与标题首行基线对齐后，点线正好落在字脚 */
+  #grid .row .row-main::before {
+    content: '';
+    grid-area: leader;
+    align-self: baseline;
+    margin: 0 2px;
+    border-bottom: 1px dotted var(--rule-soft);
+  }
+  #grid .row .row-title {
+    grid-area: title;
+    /* 整行截断：最多两行，放不下的整行收进省略号，title 属性里恒有全名。
+       max-height 兜底：line-clamp 不生效时也只会整行裁掉，不会把字形腰斩。 */
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    line-height: 1.4;
+    max-height: 2.8em;
+  }
   #grid .row .row-sub { grid-area: sub; }
   #grid .row .row-meta {
     grid-area: meta;
@@ -788,12 +831,22 @@
   /* ③ 无封面 / 封面加载失败：细线框 + 居中的标题首字 + 极淡纸纹。
         封面图 z-index 在上，载入后完全盖住这两层，所以只有缺图时才看得见——
         失败态看起来是设计，而不是一个坏掉的矩形。 */
+  /* 占位三件套（底色 / 线框 / 首字墨色）走自定义属性，默认与纸色一致；
+     data-ph 命中时由下面的色阶覆写——色阶只改这两层伪元素，封面 <img> 的 z-index 恒为 1，
+     载入后整幅盖住，色阶不留痕。 */
+  .row .thumb,
+  .detail-cover {
+    --ph-fill: var(--paper-2);
+    --ph-line: var(--rule-soft);
+    --ph-glyph: var(--ink-2);
+  }
   .row .thumb::before,
   .detail-cover::before {
     content: '';
     position: absolute;
     inset: 0;
-    border: 1px solid var(--rule-soft);
+    border: 1px solid var(--ph-line);
+    background-color: var(--ph-fill);
     background-image: var(--paper-grain) !important;
     z-index: 0;
     pointer-events: none;
@@ -808,15 +861,39 @@
     font-family: var(--font-serif);
     font-size: 20px;
     line-height: 1;
-    color: var(--ink-2);
+    color: var(--ph-glyph);
     z-index: 0;
     pointer-events: none;
   }
   .detail-cover { position: relative; }
   .detail-cover::after { font-size: 40px; }
   .detail-cover img { position: relative; z-index: 1; }
-  /* 「无封面」字样退到框底当图注，居中位置让给首字 */
-  .detail-cover > span { align-self: end; padding-bottom: 8px; font-size: 11px; }
+  /* 「无封面」字样退到框底当图注，居中位置让给首字。
+     必须提层：::before 现在带不透明底色（z-index:0 的定位层），不提高会被整块盖掉。 */
+  .detail-cover > span { align-self: end; padding-bottom: 8px; font-size: 11px; position: relative; z-index: 1; }
+
+  /* ③-b 缺图占位的深浅色阶：100% 缺图时版面不能读成一张同款灰格子。
+        仍然只有纸与墨——七档在约 8% 明度内深浅交替（冷暖微偏），不引入彩色。
+        两条轴各自跟随所在视图的分组/排序维度：
+          · 番组表（按星期分七栏）→ w1..w7 深浅交替，相邻两栏一浅一深，栏与栏分得开；
+            星期未定（w0）取最浅一档。
+          · 列表（全库 / 我的番剧，按评分排序）→ s0..s5 单调加深，高分墨重，列表读作名次梯度。
+        线框取底色压暗 22% 的墨色；最暗两档底色偏深，首字改用纯墨保证对比度（≥4.5:1）。
+        封面 <img> 的 z-index 恒为 1：载入后整幅盖住这两层，色阶只在缺图时可见。 */
+  .thumb[data-ph="w0"], .detail-cover[data-ph="w0"] { --ph-fill: #f0ece3; }
+  .thumb[data-ph="w1"], .detail-cover[data-ph="w1"] { --ph-fill: #ece5d5; --ph-line: #beb8ac; }
+  .thumb[data-ph="w2"], .detail-cover[data-ph="w2"] { --ph-fill: #d8d5cc; --ph-line: #aeaca5; }
+  .thumb[data-ph="w3"], .detail-cover[data-ph="w3"] { --ph-fill: #e5e6e1; --ph-line: #b8b9b5; }
+  .thumb[data-ph="w4"], .detail-cover[data-ph="w4"] { --ph-fill: #d5cfc1; --ph-line: #aca79c; }
+  .thumb[data-ph="w5"], .detail-cover[data-ph="w5"] { --ph-fill: #eee7d7; --ph-line: #bfbaad; }
+  .thumb[data-ph="w6"], .detail-cover[data-ph="w6"] { --ph-fill: #dad9d3; --ph-line: #b0afaa; }
+  .thumb[data-ph="w7"], .detail-cover[data-ph="w7"] { --ph-fill: #e1ddd2; --ph-line: #b5b2aa; }
+  .thumb[data-ph="s0"], .detail-cover[data-ph="s0"] { --ph-fill: #f0ece3; }
+  .thumb[data-ph="s1"], .detail-cover[data-ph="s1"] { --ph-fill: #e9e4d9; --ph-line: #bbb8af; }
+  .thumb[data-ph="s2"], .detail-cover[data-ph="s2"] { --ph-fill: #e1dccf; --ph-line: #b5b1a7; }
+  .thumb[data-ph="s3"], .detail-cover[data-ph="s3"] { --ph-fill: #d9d3c5; --ph-line: #afaa9f; }
+  .thumb[data-ph="s4"], .detail-cover[data-ph="s4"] { --ph-fill: #d1cabb; --ph-line: #a9a398; --ph-glyph: var(--ink); }
+  .thumb[data-ph="s5"], .detail-cover[data-ph="s5"] { --ph-fill: #c9c2b1; --ph-line: #a39d90; --ph-glyph: var(--ink); }
 
   /* 触屏与窄屏 */
   @media (max-width: 640px), (pointer: coarse) {
@@ -853,6 +930,7 @@
     .program { position: static; max-height: none; border-left: 0; border-top: 2px solid var(--rule); padding: 16px 0; }
     /* 单栏版面下没有横向空间可分：列表 meta 回到标题下方，左对齐 */
     #grid .row .row-main { display: flex; flex-direction: column; gap: 2px; }
+    #grid .row .row-main::before { display: none; }
     #grid .row .row-meta { justify-content: flex-start; text-align: left; flex-wrap: wrap; gap: 8px; }
     /* 单栏有整行宽度：meta 允许换行显示全部三项，不再靠裁掉第二行来省略 */
     #grid .row .row-num { justify-content: flex-start; height: auto; }
@@ -877,23 +955,25 @@
         <button class="navitem" type="button" data-tab="all" aria-pressed="false">全库检索</button>
       </nav>
       <div class="toolbar" id="toolbar" role="group" aria-label="工具">
-        <div class="toolgroup" role="group" aria-label="数据">
-          <span class="toolgroup-label">数据</span>
-          <button class="tool" type="button" data-tool="export-json">导出 JSON</button>
-          <button class="tool" type="button" data-tool="export-csv">导出 CSV</button>
-          <button class="tool" type="button" data-tool="export-md">导出 Markdown</button>
-          <button class="tool" type="button" data-tool="import">导入备份</button>
-        </div>
-        <div class="toolgroup" role="group" aria-label="同步">
-          <span class="toolgroup-label">同步</span>
-          <button class="tool" type="button" data-tool="sync">云同步</button>
-        </div>
-        <div class="toolgroup" role="group" aria-label="系统">
-          <span class="toolgroup-label">系统</span>
-          <button class="tool" type="button" data-tool="settings">设置</button>
-          <button class="tool" type="button" data-tool="check-update">检查更新</button>
-          <button class="tool" type="button" id="helpBtn" data-tool="help">帮助</button>
-        </div>
+        <button class="tool" type="button" data-tool="sync">云同步</button>
+        <button class="tool" type="button" data-tool="settings">设置</button>
+        <details class="more" id="toolMore">
+          <summary class="tool more-sum">更多</summary>
+          <div class="more-panel">
+            <div class="toolgroup" role="group" aria-label="数据">
+              <span class="toolgroup-label">数据</span>
+              <button class="tool" type="button" data-tool="export-json">导出 JSON</button>
+              <button class="tool" type="button" data-tool="export-csv">导出 CSV</button>
+              <button class="tool" type="button" data-tool="export-md">导出 Markdown</button>
+              <button class="tool" type="button" data-tool="import">导入备份</button>
+            </div>
+            <div class="toolgroup" role="group" aria-label="系统">
+              <span class="toolgroup-label">系统</span>
+              <button class="tool" type="button" data-tool="check-update">检查更新</button>
+              <button class="tool" type="button" id="helpBtn" data-tool="help">帮助</button>
+            </div>
+          </div>
+        </details>
       </div>
     </div>
     <div class="offlinebar" id="offlineBar" hidden><span>当前处于离线状态，封面与全库数据可能无法加载；已保存的追番清单仍可正常使用。</span><button class="offline-retry" id="offlineRetry" type="button">重试加载</button></div>
@@ -2583,6 +2663,25 @@
     return /[a-z]/.test(c) ? c.toUpperCase() : c;
   }
 
+  // 缺图占位的深浅档：只写 data-ph，由 CSS 的 --ph-fill / --ph-line / --ph-glyph 渲染。
+  // 两条轴各自跟随所在视图的维度，100% 缺图时版面仍然读得出结构：
+  //   · axis 'w'（番组表）：按放送星期 w1..w7 深浅交替，星期未定取 w0（最浅）；
+  //   · axis 's'（列表）：按评分 s0..s5 单调加深，高分墨重。
+  // 不写 class：.thumb 的 className 必须恒为 "thumb"（verify 的封面兜底断言按它比对）。
+  function coverTone(x, axis) {
+    if (axis === 'w') {
+      var w = Number(x.w);
+      return (w >= 1 && w <= 7 && w === Math.floor(w)) ? 'w' + w : 'w0';
+    }
+    var s = Number(x.s);
+    if (!s) return 's0';
+    if (s < 5) return 's1';
+    if (s < 6) return 's2';
+    if (s < 7) return 's3';
+    if (s < 8) return 's4';
+    return 's5';
+  }
+
   // 条目行：线代卡片。44×60 封面 + 明朝标题 + 等宽数字列 + 朱红在看标记。
   // 全库检索、我的番剧、番组表三处共用同一个模板，只有 opts 里的工具不同。
   function rowHtml(x, opts) {
@@ -2637,7 +2736,7 @@
       : '';
     // 插值处一律过 escapeHtml：id 实际全是数字，但「当前数据恰好干净」不是保证。
     return '<div class="row' + (selected ? ' selected' : '') + '" data-id="' + escapeHtml(id) + '">' +
-      '<span class="thumb" data-glyph="' + escapeHtml(coverGlyph(titleText)) + '">' +
+      '<span class="thumb" data-glyph="' + escapeHtml(coverGlyph(titleText)) + '" data-ph="' + coverTone(x, opts.axis || 's') + '">' +
         (x.img ? '<img loading="lazy" decoding="async" referrerpolicy="no-referrer" src="' + escapeHtml(x.img) + '"' +
           (coverSrcset(x.img) ? ' srcset="' + coverSrcset(x.img) + '" sizes="44px"' : '') +
           ' alt="">' : '') +
@@ -2669,14 +2768,14 @@
       return '<section class="col" aria-label="' + WEEK_FULL[i] + '">' +
         '<h3 class="col-head"><span>' + WEEK_COLS[i] + '</span><span class="n">' + items.length + '</span></h3>' +
         '<div class="rows">' +
-        (items.length ? items.map(function (x) { return rowHtml(x); }).join('') : '<p class="col-empty">无</p>') +
+        (items.length ? items.map(function (x) { return rowHtml(x, { axis: 'w' }); }).join('') : '<p class="col-empty">无</p>') +
         '</div></section>';
     }).join('');
     // 「星期未定」只在真的有条目时出现，横跨七栏
     if (unset.length) {
       html += '<section class="col unset" aria-label="星期未定">' +
         '<h3 class="col-head"><span>星期未定</span><span class="n">' + unset.length + '</span></h3>' +
-        '<div class="rows">' + unset.map(function (x) { return rowHtml(x); }).join('') + '</div></section>';
+        '<div class="rows">' + unset.map(function (x) { return rowHtml(x, { axis: 'w' }); }).join('') + '</div></section>';
     }
     return html;
   }
@@ -3151,6 +3250,8 @@
     if (!item) return;
     var collected = !!myMap[id];
     $('detailCover').setAttribute('data-glyph', coverGlyph(item.cn || item.n || ''));
+    // 节目单里的占位沿用当前视图的色阶轴：番组表里点开的跟星期，列表里点开的跟评分档
+    $('detailCover').setAttribute('data-ph', coverTone(item, state.tab === 'season' ? 'w' : 's'));
     $('detailCover').innerHTML = item.img
       ? '<img src="' + escapeHtml(item.img) + '"' +
         (coverSrcset(item.img) ? ' srcset="' + coverSrcset(item.img) + '" sizes="(max-width: 640px) 42vw, 220px"' : '') +
@@ -3549,7 +3650,10 @@
     else if (act === 'sync') $('syncBtn').click();
     else if (act === 'settings') openSettings();
     else if (act === 'check-update') checkUpdate();
-    else if (act === 'help') $('helpBtn').click();
+    else if (act === 'help') { if (btn.id !== 'helpBtn') $('helpBtn').click(); }
+    // 「更多」折叠区里的工具点完即收起；帮助除外——它要保持展开，关闭帮助时焦点才有处可还
+    var moreBox = btn.closest ? btn.closest('details') : null;
+    if (moreBox && moreBox.open && act !== 'help') moreBox.open = false;
   });
 
   // ---- 筛选 chips ----
@@ -4050,17 +4154,25 @@
     }
   });
 
+  // 工具收进「更多」折叠区后，关闭浮层时必须先把折叠区展开，否则 focus() 会静默失败
+  // （verify 的「快捷键帮助可打开与关闭」要求关闭后 activeElement === helpBtn）
+  function revealTool(btn) {
+    var box = btn && btn.closest ? btn.closest('details') : null;
+    if (box && !box.open) box.open = true;
+    if (btn && btn.focus) btn.focus();
+  }
+
   $('helpBtn').addEventListener('click', function () {
     $('help').hidden = false;
     $('helpClose').focus();
   });
   $('helpClose').addEventListener('click', function () {
     $('help').hidden = true;
-    $('helpBtn').focus();
+    revealTool($('helpBtn'));
   });
   document.querySelector('.help-mask').addEventListener('click', function () {
     $('help').hidden = true;
-    $('helpBtn').focus();
+    revealTool($('helpBtn'));
   });
 
   // 通用弹窗焦点陷阱：Tab / Shift+Tab 在弹窗可操作元素间循环
@@ -4114,7 +4226,7 @@
       if (e.key === 'Escape' || e.key === '?') {
         e.preventDefault();
         $('help').hidden = true;
-        $('helpBtn').focus();
+        revealTool($('helpBtn'));
       } else if (e.key === 'Tab') {
         trapModalTab($('help'), e);
       }
