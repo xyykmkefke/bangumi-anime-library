@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-/3EHAvOXwGPlzPMirAitk0dlGnhCZ+l63J0gXkRmX4I=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-1E3Xeq/rlTAheINNV2YsfKRdZ/9Btp5JdZhFeUyNc6E=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -706,7 +706,7 @@
   /* ① 七栏放送表：单元格降到「标题（最多 2 行）+ 一行 meta」。
         日文原名不再占一行，移到 hover（标题 title 属性）与右侧节目单；
         标题区恒为 2 行高，整栏行高节奏统一（44×60 封面 + 8px 上下留白 = 每行同高）。 */
-  #schedule .row { gap: 8px; }
+  #schedule .row { gap: 6px; padding-left: 8px; padding-right: 8px; }
   #schedule .row .row-title {
     display: -webkit-box;
     -webkit-box-orient: vertical;
@@ -717,9 +717,39 @@
     max-height: 2.8em;
   }
   #schedule .row .row-sub { display: none; }
+  /* meta 恒为一行：评分 / 话数 / 平台各是一个不可拆的项（.m-item）。放不下的整项折到第二行，
+     被一行高的容器整段裁掉——要么整项在，要么整项不在，不会留下「W…」这种半个字段。
+     被裁掉的完整文本恒在 .row-meta 的 title 属性里。 */
   #schedule .row .row-meta { flex-wrap: nowrap; gap: 6px; overflow: hidden; }
-  #schedule .row .row-num { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #schedule .row .row-num {
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    column-gap: 3px;
+    font-size: 11px;
+    height: 1.5em;
+    line-height: 1.5;
+    overflow: hidden;
+  }
   #schedule .row .mark { flex: 0 0 auto; margin-left: auto; }
+
+  /* meta 三项（评分 / 话数 / 平台）各自的盒子：不可拆、不可缩，放不下就整项换行被裁掉。
+     单项本身就宽过栏宽时（极窄栏）退化成省略号，而不是把字形切成半截。 */
+  .row .row-num .m-item {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* 栏宽收窄时逐级降标题字号。栏宽由版心决定（节目单开合会改变它），所以用容器查询而不是
+     媒体查询；标题区恒为 2.8em、封面恒 60px，行高不随字号变化。 */
+  #schedule .col { container-type: inline-size; container-name: schedcol; }
+  @container schedcol (max-width: 175px) { #schedule .row .row-title { font-size: 13px; } }
+  @container schedcol (max-width: 150px) { #schedule .row .row-title { font-size: 12px; } }
+  @container schedcol (max-width: 120px) { #schedule .row .row-title { font-size: 11px; } }
 
   /* ② 列表（全库检索 / 我的番剧）：次要 meta 放进右侧定宽数字栏并右对齐，
         宽度被用起来，不再是左三分之一有字、右边大片空纸。 */
@@ -741,8 +771,19 @@
     text-align: right;
     gap: 10px;
     min-width: 0;
+    /* 不再允许撑出数字栏去压标题：栏宽不够时由 .row-num 整项省略 */
+    max-width: 100%;
   }
-  #grid .row .row-num { white-space: nowrap; }
+  #grid .row .row-num {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    column-gap: 3px;
+    min-width: 0;
+    height: 1.5em;
+    line-height: 1.5;
+    overflow: hidden;
+  }
 
   /* ③ 无封面 / 封面加载失败：细线框 + 居中的标题首字 + 极淡纸纹。
         封面图 z-index 在上，载入后完全盖住这两层，所以只有缺图时才看得见——
@@ -813,6 +854,8 @@
     /* 单栏版面下没有横向空间可分：列表 meta 回到标题下方，左对齐 */
     #grid .row .row-main { display: flex; flex-direction: column; gap: 2px; }
     #grid .row .row-meta { justify-content: flex-start; text-align: left; flex-wrap: wrap; gap: 8px; }
+    /* 单栏有整行宽度：meta 允许换行显示全部三项，不再靠裁掉第二行来省略 */
+    #grid .row .row-num { justify-content: flex-start; height: auto; }
   }
 
   @keyframes loadslide {
@@ -2549,9 +2592,20 @@
     var q = state.q.trim();
     var titleText = x.cn || x.n || '未知番剧';
     var title = highlightHtml(titleText, q);
-    var sub = x.cn && x.n && x.cn !== x.n ? highlightHtml(x.n, q) : '';
+    var hasSub = !!(x.cn && x.n && x.cn !== x.n);
+    var sub = hasSub ? highlightHtml(x.n, q) : '';
+    // 完整标题恒进 title 属性：七栏里标题被钳到 2 行，hover 仍能读到全名；
+    // 有日文原名时一并带上（七栏里原名不占版面，只在 hover 与节目单里出现）。
+    var fullTitle = hasSub ? titleText + ' / ' + x.n : titleText;
     var score = x.s ? Number(x.s).toFixed(1) : '暂无';
-    var nums = [score, x.e ? x.e + '话' : '', x.p || ''].filter(Boolean).join(' · ');
+    // meta 拆成三项（评分 / 话数 / 平台），每项一个不可拆的盒子（.m-item）：
+    // 栏宽不够时整项折到第二行被裁掉，不会像原来那样连成一串被 text-overflow 从半个字段处砍断。
+    // 完整文本 nums 恒进 .row-meta 的 title 属性。
+    var metaItems = [score, x.e ? x.e + '话' : '', x.p || ''].filter(Boolean);
+    var nums = metaItems.join(' · ');
+    var metaHtml = metaItems.map(function (t, i) {
+      return '<span class="m-item">' + (i ? ' · ' : '') + escapeHtml(t) + '</span>';
+    }).join('');
     // 在看是这份版面里唯一的朱红标记：其余全是墨与纸的灰阶
     var mark = entry && entry.s === 'doing'
       ? '<span class="mark">在看</span>'
@@ -2589,9 +2643,9 @@
           ' alt="">' : '') +
       '</span>' +
       '<span class="row-main">' +
-        '<a class="row-link row-title" href="#d=' + escapeHtml(id) + '"' + (sub ? ' title="' + escapeHtml(x.n) + '"' : '') + '>' + title + '</a>' +
-        (sub ? '<span class="row-sub">' + sub + '</span>' : '') +
-        '<span class="row-meta"><span class="row-num">' + escapeHtml(nums) + '</span>' + mark + '</span>' +
+        '<a class="row-link row-title" href="#d=' + escapeHtml(id) + '" title="' + escapeHtml(fullTitle) + '">' + title + '</a>' +
+        (sub ? '<span class="row-sub" title="' + escapeHtml(x.n) + '">' + sub + '</span>' : '') +
+        '<span class="row-meta" title="' + escapeHtml(nums) + '"><span class="row-num">' + metaHtml + '</span>' + mark + '</span>' +
       '</span>' +
       tools +
     '</div>';
