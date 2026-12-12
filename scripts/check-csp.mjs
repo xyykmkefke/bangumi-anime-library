@@ -30,9 +30,11 @@ const WRITE = process.argv.includes('--write');
 
 const META_RE = /<meta\s+http-equiv\s*=\s*(["'])Content-Security-Policy\1\s+content\s*=\s*(["'])([\s\S]*?)\2\s*\/?>/i;
 const SCRIPT_RE = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
-// 内联事件属性：on<name>=“带引号的值”。`s.onload = function` 这类属性赋值前面是点号，
-// 不会命中；纯注释行（//、/*、* 开头）在收集时整行跳过，避免说明文字造成假失败。
-const HANDLER_RE = /[\s"'`]on[a-z]{2,}\s*=\s*["']/g;
+// 内联事件属性：on<name>=值。值可以带引号，也可以不带（`onerror=alert(1)`）——两种写法都会被
+// CSP 拦掉，门禁两种都要抓到（2026-12-12 审查：原正则只认带引号的值，无引号写法可绕过门禁）。
+// `s.onload = function` 这类属性赋值前面是点号，不会命中；
+// 纯注释行（//、/*、* 开头）在收集时整行跳过，避免说明文字造成假失败。
+const HANDLER_RE = /[\s"'`]on[a-z]{2,}\s*=\s*(?:["']|[^\s>])/g;
 const HASH_TOKEN_RE = /^'sha256-[A-Za-z0-9+/=]+'$/;
 const UNSAFE_INLINE_RE = /^'unsafe-inline'$/i;
 const SELF_RE = /^'self'$/i;
