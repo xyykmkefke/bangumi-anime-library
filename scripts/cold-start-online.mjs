@@ -11,10 +11,12 @@ import { acquireBrowserLock } from './browser-lock.mjs';
 
 // 这个工具不接受任何开关：拼错的参数会被直接拒绝（见 scripts/args.mjs）
 assertFlags({});
-const TARGET = 'https://xyykmkefke.github.io/bangumi-anime-library/';
+const TARGET = 'https://xyykmkefke.github.io/bangumi-anime-library/?debug=1';
 const PORT = 9611;
 // 线上页面必须就是仓库当前版本：版本只在发版时变，若 Pages 发布滞后，
 // 冷启动测到的其实是旧部署——原先 ver 只判非空，这种情况照样绿。
+// ?debug=1：探针与全库就绪标记现在只在 ?debug=1 或本机挂载（见 index.html 的 PROBE_ON），
+// 不显式打开的话线上这两个标记都不存在，下面量到的「全库条数」会恒为 0。
 const PKG_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 // CHROME_PATH 必须排第一：用户显式指定了浏览器就不能被 Edge 抢先选中

@@ -29,6 +29,12 @@ jobs:
       - name: 数据质量校验
         run: npm run check-data
 
+      - name: SW 缓存域名守卫
+        run: npm test
+
+      - name: CSP 内联脚本哈希门禁
+        run: npm run check-csp
+
       - name: 安装 Chromium
         uses: browser-actions/setup-chrome@v2
         with:

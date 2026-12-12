@@ -23,7 +23,8 @@
     "invariants": "node scripts/check-invariants.mjs",
     "multi-tab": "node scripts/check-multi-tab.mjs",
     "cold-start": "node scripts/cold-start-online.mjs",
-    "test": "node scripts/check-sw-hostname.mjs"
+    "test": "node scripts/check-sw-hostname.mjs",
+    "check-csp": "node scripts/check-csp.mjs"
   },
   "keywords": [
     "anime",

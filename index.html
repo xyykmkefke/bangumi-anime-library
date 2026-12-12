@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-ty3hCEuxOGPJxc7n6kVoIiJ4PLuUB8V8TmF/SkM+9GU=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -928,6 +928,31 @@
 (function () {
   'use strict';
 
+  // 调试探针开关：只读探针与「全库就绪」标记只在本机或显式 ?debug=1 时挂载，
+  // 生产域名下不暴露内部函数与全量数据。?debug=0 强制关闭，供验收断言走「关」这条
+  // 路径——否则本机永远只验证得到「开」，探针被误删成永不挂载也没人发现。
+  var PROBE_ON = (function () {
+    var m = /[?&]debug=([01])(?:&|$)/.exec(location.search);
+    if (m) return m[1] === '1';
+    var host = location.hostname;
+    return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+  })();
+  function markFullReady(ready) {
+    if (PROBE_ON) window.__FULL_DATA_READY = ready;
+  }
+
+  // 封面加载失败兜底（事件委托，替代原来的内联 onerror 属性）。
+  // 封面 <img> 以前带 onerror="this.style.display='none'"，而 CSP 的 script-src 一旦不再含
+  // 'unsafe-inline'，内联事件属性会被浏览器直接拦截——兜底静默失效，破损封面会一直显示碎图标。
+  // 改为在 document 上用**捕获阶段**监听 error：
+  //   · error 事件不冒泡，但捕获阶段照样从 window 走到目标节点，所以在 document 上能接到；
+  //   · 只处理 <img>：全库数据 <script> 加载失败同样派发 error，不能误伤那条回退链路；
+  //   · 行为与原来一致——只把出错的 <img> 自身隐藏，缩略图框 .thumb 保留纸色底，不加状态类。
+  document.addEventListener('error', function (e) {
+    var t = e.target;
+    if (t && t.nodeType === 1 && t.tagName === 'IMG') t.style.display = 'none';
+  }, true);
+
   var META = window.ANIME_META || {};
   // 首屏只加载最近一年，完整数据在首屏渲染后异步补齐
   var fullReady = !window.ANIME_LITE;
@@ -953,7 +978,7 @@
   }
 
   adoptData();
-  window.__FULL_DATA_READY = fullReady;
+  markFullReady(fullReady);
   var STORAGE_KEY = 'yuc_my_anime_v1';
   var PREFS_KEY = 'yuc_prefs_v1';
   var HIST_KEY = 'yuc_search_hist_v1';
@@ -2447,7 +2472,7 @@
       '<span class="thumb">' +
         (x.img ? '<img loading="lazy" decoding="async" referrerpolicy="no-referrer" src="' + escapeHtml(x.img) + '"' +
           (coverSrcset(x.img) ? ' srcset="' + coverSrcset(x.img) + '" sizes="44px"' : '') +
-          ' alt="" onerror="this.style.display=\'none\'">' : '') +
+          ' alt="">' : '') +
       '</span>' +
       '<span class="row-main">' +
         '<a class="row-link row-title" href="#d=' + escapeHtml(id) + '">' + title + '</a>' +
@@ -2960,7 +2985,7 @@
     $('detailCover').innerHTML = item.img
       ? '<img src="' + escapeHtml(item.img) + '"' +
         (coverSrcset(item.img) ? ' srcset="' + coverSrcset(item.img) + '" sizes="(max-width: 640px) 42vw, 220px"' : '') +
-        ' decoding="async" alt="" onerror="this.style.display=\'none\'">'
+        ' decoding="async" alt="">'
       : '<span>无封面</span>';
     var detailTitle = item.cn || item.n || '未知番剧';
     $('modalTitle').innerHTML = highlightHtml(detailTitle, state.q);
@@ -5222,7 +5247,7 @@
     updateDataHint();
     renderDataUpdated();
     $('loadBar').hidden = true;
-    window.__FULL_DATA_READY = true;
+    markFullReady(true);
     // 首屏没找到的深链目标，在全库补齐后补开详情
     if (pendingDetail) {
       var deepId = pendingDetail;
@@ -5328,7 +5353,7 @@
   }
 
   function loadFullData() {
-    if (fullReady) { window.__FULL_DATA_READY = true; return; }
+    if (fullReady) { markFullReady(true); return; }
     if (fullState === 'loading') return;
     fullState = 'loading';
     $('loadBar').hidden = false;
@@ -5456,8 +5481,8 @@
   // 只读探针：仅供自动化验收使用。有了它，测试可以直接跑线上这套真实的
   // 归一化 / 匹配 / 排序逻辑做全库审计，而不是在测试脚本里另抄一份 ——
   // 抄一份的话，测的是副本，代码改了副本不改，永远都是绿的。
-  // 只暴露函数引用与只读数据，不提供任何写入入口。
-  window.__searchProbe = {
+  // 只暴露函数引用与只读数据，不提供任何写入入口；生产域名下整块不挂载（见顶部 PROBE_ON）。
+  if (PROBE_ON) window.__searchProbe = {
     normalizeText: normalizeText,
     matchesQuery: matchesQuery,
     searchRank: searchRank,

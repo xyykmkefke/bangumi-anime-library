@@ -95,7 +95,7 @@ python -m http.server 8080
 ## 开发与验收
 
 ```bash
-npm run verify        # 端到端验收（231 项），需要本机安装 Edge 或 Chrome
+npm run verify        # 端到端验收（233 项），需要本机安装 Edge 或 Chrome
 npm run check-loading # 加载期搜索行为（全库未就绪时不误报「没有找到」）
 npm run views         # 视图一致性（网格/列表/看板/日历/分组 × 详情可达性）
 npm run invariants    # 状态不变量 + 刷新一致性（固定种子的随机交互序列，每 10 步核对一次）

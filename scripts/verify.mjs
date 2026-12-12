@@ -6213,6 +6213,35 @@ await acquireBrowserLock({ label: 'verify' });
       futureTomb,
     );
     await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_deleted_v1'); true");
+
+    // 调试探针只在 ?debug=1 或本机挂载。这里用 ?debug=0 强制走「关」这条路径，
+    // 断言生产口径（探针与就绪标记都不存在）；再回到默认路径确认「开」仍然成立——
+    // 只测「关」的话，把探针误删成永不挂载也会绿，而本机所有门禁脚本都依赖它。
+    const probeShape = "JSON.stringify({ probe: typeof window.__searchProbe, ready: typeof window.__FULL_DATA_READY })";
+    const waitRows = async () => {
+      for (let i = 0; i < 120; i += 1) {
+        const n = await cdp.evaluate("document.querySelectorAll('#schedule .row, #grid .row').length").catch(() => 0);
+        if (n > 0) return n;
+        await sleep(100);
+      }
+      return 0;
+    };
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/?debug=0` });
+    const probeOffCards = await waitRows();
+    const probeOff = await cdp.evaluate(probeShape).catch((e) => JSON.stringify({ err: e.message }));
+    check(
+      '调试探针在 ?debug=0 下不挂载（生产域名口径）',
+      probeOffCards > 0 && probeOff === '{"probe":"undefined","ready":"undefined"}',
+      probeOff,
+    );
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/` });
+    const probeOnCards = await waitRows();
+    const probeOn = await cdp.evaluate(probeShape).catch((e) => JSON.stringify({ err: e.message }));
+    check(
+      '调试探针在本机默认路径下仍挂载（门禁脚本依赖）',
+      probeOnCards > 0 && probeOn === '{"probe":"object","ready":"boolean"}',
+      probeOn,
+    );
   } finally {
     try { ws?.close(); } catch {}
     killBrowserTree(child, profile);
