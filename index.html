@@ -52,6 +52,23 @@
     --vermilion: #b52f26;
     --indigo: #2f4858;
 
+    /* 缺图占位色阶：番组表按星期 w0–w7（相邻栏一浅一深、冷暖微偏），列表按评分 s0–s5（单调加深）。
+       逐档手调而不是线性混色（相邻栏要分得开），所以每档各占一个 token；线框取底色压暗约 22% 的墨色。 */
+    --ph-w0: #f0ece3;
+    --ph-w1: #ece5d5; --ph-w1-line: #beb8ac;
+    --ph-w2: #d8d5cc; --ph-w2-line: #aeaca5;
+    --ph-w3: #e5e6e1; --ph-w3-line: #b8b9b5;
+    --ph-w4: #d5cfc1; --ph-w4-line: #aca79c;
+    --ph-w5: #eee7d7; --ph-w5-line: #bfbaad;
+    --ph-w6: #dad9d3; --ph-w6-line: #b0afaa;
+    --ph-w7: #e1ddd2; --ph-w7-line: #b5b2aa;
+    --ph-s0: #f0ece3;
+    --ph-s1: #e9e4d9; --ph-s1-line: #bbb8af;
+    --ph-s2: #e1dccf; --ph-s2-line: #b5b1a7;
+    --ph-s3: #d9d3c5; --ph-s3-line: #afaa9f;
+    --ph-s4: #d1cabb; --ph-s4-line: #a9a398;
+    --ph-s5: #c9c2b1; --ph-s5-line: #a39d90;
+
     /* 极淡纸纹：只给「无封面」占位用（细横纹，6% 墨）。全站 background-image 被清零，这里必须带 !important 才生效 */
     --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='5' height='5'%3E%3Cpath d='M0 4.5h5' stroke='%231a1a1a' stroke-opacity='.06' stroke-width='1'/%3E%3C/svg%3E");
 
@@ -902,20 +919,20 @@
           · 列表（全库 / 我的番剧，按评分排序）→ s0..s5 单调加深，高分墨重，列表读作名次梯度。
         线框取底色压暗 22% 的墨色；最暗两档底色偏深，首字改用纯墨保证对比度（≥4.5:1）。
         封面 <img> 的 z-index 恒为 1：载入后整幅盖住这两层，色阶只在缺图时可见。 */
-  .thumb[data-ph="w0"], .detail-cover[data-ph="w0"] { --ph-fill: #f0ece3; }
-  .thumb[data-ph="w1"], .detail-cover[data-ph="w1"] { --ph-fill: #ece5d5; --ph-line: #beb8ac; }
-  .thumb[data-ph="w2"], .detail-cover[data-ph="w2"] { --ph-fill: #d8d5cc; --ph-line: #aeaca5; }
-  .thumb[data-ph="w3"], .detail-cover[data-ph="w3"] { --ph-fill: #e5e6e1; --ph-line: #b8b9b5; }
-  .thumb[data-ph="w4"], .detail-cover[data-ph="w4"] { --ph-fill: #d5cfc1; --ph-line: #aca79c; }
-  .thumb[data-ph="w5"], .detail-cover[data-ph="w5"] { --ph-fill: #eee7d7; --ph-line: #bfbaad; }
-  .thumb[data-ph="w6"], .detail-cover[data-ph="w6"] { --ph-fill: #dad9d3; --ph-line: #b0afaa; }
-  .thumb[data-ph="w7"], .detail-cover[data-ph="w7"] { --ph-fill: #e1ddd2; --ph-line: #b5b2aa; }
-  .thumb[data-ph="s0"], .detail-cover[data-ph="s0"] { --ph-fill: #f0ece3; }
-  .thumb[data-ph="s1"], .detail-cover[data-ph="s1"] { --ph-fill: #e9e4d9; --ph-line: #bbb8af; }
-  .thumb[data-ph="s2"], .detail-cover[data-ph="s2"] { --ph-fill: #e1dccf; --ph-line: #b5b1a7; }
-  .thumb[data-ph="s3"], .detail-cover[data-ph="s3"] { --ph-fill: #d9d3c5; --ph-line: #afaa9f; }
-  .thumb[data-ph="s4"], .detail-cover[data-ph="s4"] { --ph-fill: #d1cabb; --ph-line: #a9a398; --ph-glyph: var(--ink); }
-  .thumb[data-ph="s5"], .detail-cover[data-ph="s5"] { --ph-fill: #c9c2b1; --ph-line: #a39d90; --ph-glyph: var(--ink); }
+  .thumb[data-ph="w0"], .detail-cover[data-ph="w0"] { --ph-fill: var(--ph-w0); }
+  .thumb[data-ph="w1"], .detail-cover[data-ph="w1"] { --ph-fill: var(--ph-w1); --ph-line: var(--ph-w1-line); }
+  .thumb[data-ph="w2"], .detail-cover[data-ph="w2"] { --ph-fill: var(--ph-w2); --ph-line: var(--ph-w2-line); }
+  .thumb[data-ph="w3"], .detail-cover[data-ph="w3"] { --ph-fill: var(--ph-w3); --ph-line: var(--ph-w3-line); }
+  .thumb[data-ph="w4"], .detail-cover[data-ph="w4"] { --ph-fill: var(--ph-w4); --ph-line: var(--ph-w4-line); }
+  .thumb[data-ph="w5"], .detail-cover[data-ph="w5"] { --ph-fill: var(--ph-w5); --ph-line: var(--ph-w5-line); }
+  .thumb[data-ph="w6"], .detail-cover[data-ph="w6"] { --ph-fill: var(--ph-w6); --ph-line: var(--ph-w6-line); }
+  .thumb[data-ph="w7"], .detail-cover[data-ph="w7"] { --ph-fill: var(--ph-w7); --ph-line: var(--ph-w7-line); }
+  .thumb[data-ph="s0"], .detail-cover[data-ph="s0"] { --ph-fill: var(--ph-s0); }
+  .thumb[data-ph="s1"], .detail-cover[data-ph="s1"] { --ph-fill: var(--ph-s1); --ph-line: var(--ph-s1-line); }
+  .thumb[data-ph="s2"], .detail-cover[data-ph="s2"] { --ph-fill: var(--ph-s2); --ph-line: var(--ph-s2-line); }
+  .thumb[data-ph="s3"], .detail-cover[data-ph="s3"] { --ph-fill: var(--ph-s3); --ph-line: var(--ph-s3-line); }
+  .thumb[data-ph="s4"], .detail-cover[data-ph="s4"] { --ph-fill: var(--ph-s4); --ph-line: var(--ph-s4-line); --ph-glyph: var(--ink); }
+  .thumb[data-ph="s5"], .detail-cover[data-ph="s5"] { --ph-fill: var(--ph-s5); --ph-line: var(--ph-s5-line); --ph-glyph: var(--ink); }
 
   /* 触屏与窄屏：命中区一律 ≥44×44（App Store / Material 的触摸下限），宽度不足的一并补 min-width。
      用 padding / min-height 撑高而不是改排版，报头工具栏、页签、翻版按钮的基线对齐保持不变。 */
@@ -939,8 +956,9 @@
     .row .cprog { gap: 6px; }
     footer { font-size: 12px; }
   }
-  /* 窄屏小字号：移动端中文 12px 是可读下限。11px / 11.5px 的说明性文字一律提到 12px。 */
-  @media (max-width: 768px) {
+  /* 窄屏小字号：移动端中文 12px 是可读下限。11px / 11.5px 的说明性文字一律提到 12px。
+     宽屏触摸设备（横屏手机 844×390、平板）同样适用：触摸设备的说明文字不该停在 11px。 */
+  @media (pointer: coarse), (max-width: 768px) {
     #schedule .row .row-num, .row .row-num .m-item, .row .row-num { font-size: 12px; }
     .detail-cover > span, .sim-card .sim-meta, .row .cprog .eptotal, .syncstate,
     .searchhist .hlabel, .hclear, .sync-tip, .detail-meta .chip, .detail-meta .chipjump,
