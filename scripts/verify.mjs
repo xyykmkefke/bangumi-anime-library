@@ -3910,9 +3910,12 @@ await acquireBrowserLock({ label: 'verify' });
     // 起点必须用 change 监听器那一行，不能用 $('fileInput')——
     // importBtn 的 click 回调里也有一句 $('fileInput').click()，会先被匹配到，
     // 区间就变成了「按钮定义 → clearBtn」，把真正的导入逻辑排除在外（曾因此假 FAIL）。
+    // 终点必须用 clearBtn 的 click 监听器那一行，不能用裸 $('clearBtn')——
+    // render() 里的零态逻辑也会写 $('clearBtn').disabled，它排在 change 监听器之前，
+    // indexOf 会先命中它，切片变成负长度空串，四条判据一起假 FAIL。
     const impSrc = loadMineSrc.slice(
       loadMineSrc.indexOf("$('fileInput').addEventListener('change'"),
-      loadMineSrc.indexOf("$('clearBtn')"),
+      loadMineSrc.indexOf("$('clearBtn').addEventListener"),
     );
     check('导入走 normalizeEntry 归一化', /var norm = normalizeEntry\(\{/.test(impSrc));
     check('导入对时间戳封顶', /var cap = Date\.now\(\) \+ 864e5;/.test(impSrc));

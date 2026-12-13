@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-eeXMy8W7it5amQFzbk/+snjjK4+cWDytKboNSUQNQdU=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-JaA7PZh47OWbUJFYTBwpCagNVI2gIjCp1Yp7rdQk2AA=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -215,13 +215,16 @@
   .schedule .col.unset .rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
 
   /* 条目行：线代卡片，没有盒子 */
-  .row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-bottom: 1px solid var(--rule-soft); }
+  .row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-bottom: 1px solid var(--rule-soft); min-width: 0; }
   .row:hover { background: var(--paper-2); }
   .row .thumb { flex: 0 0 auto; width: 44px; height: 60px; background: var(--paper-2); overflow: hidden; position: relative; }
   .row .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; position: relative; z-index: 1; }
-  .row .row-main { flex: 1 1 auto; min-width: 0; }
+  .row .row-main { flex: 1 1 auto; min-width: 0; max-width: 100%; }
   .row .row-title { font-family: var(--font-serif); font-size: 14px; line-height: 1.4; color: var(--ink); }
-  .row .row-sub { font-size: 12px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* 副标题（=日文原名）整行不换行：必须自带 max-width + overflow:hidden，
+     否则它按 min-content 撑开 .row-main，在窄屏上把整页 scrollWidth 撑到 624px（实测溢出 234px）。
+     max-width:100% 取的是所在行/网格区的宽度，超出部分一律收进省略号，全名恒在 title 属性里。 */
+  .row .row-sub { font-size: 12px; color: var(--ink-2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .row-num { font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); white-space: nowrap; }
   .row .mark { color: var(--vermilion); font-size: 12px; white-space: nowrap; }
   .row-link { display: block; color: inherit; text-decoration: none; }
@@ -481,6 +484,9 @@
   .btn.primary { background: var(--vermilion); border-color: var(--vermilion); color: var(--paper); font-weight: 600; }
   .btn.danger:hover { border-color: var(--vermilion); color: var(--vermilion); }
   .btn.on { border-color: var(--vermilion); color: var(--vermilion); background: var(--paper-2); }
+  /* 禁用态：空清单下的「批量」「清空」等。hover 不再变色，避免看起来仍可点 */
+  .btn:disabled, .check:disabled, .pager:disabled { opacity: 0.4; cursor: default; }
+  .btn:disabled:hover, .check:disabled:hover, .pager:disabled:hover { border-color: var(--rule-soft); background: transparent; color: var(--ink); }
 
   /* 提示条（纸色层已给边框与底色，这里补版面） */
   .notice { margin-bottom: 14px; padding: 10px 14px; font-size: 12.5px; line-height: 1.6; }
@@ -556,10 +562,26 @@
   .loadbar i { display: block; width: 40%; height: 100%; background: var(--vermilion); }
 
   /* 空态 */
-  .empty { padding: 80px 20px; text-align: center; color: var(--ink-2); }
-  .empty b { display: block; color: var(--ink); font-size: 15px; margin-bottom: 8px; }
-  .empty .btn { margin-top: 14px; }
+  /* 空态占满首屏剩余高度并垂直居中：原先 padding:80px 的固定高度让内容全部堆在上半截，
+     下方留下一大片白纸（390×844 实测内容在 y≈480 就结束）。min-height 按视口算，
+     内容在剩余高度里居中，纸面上下留白对称。 */
+  .empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: calc(100vh - 320px);
+    padding: 32px 20px;
+    text-align: center;
+    color: var(--ink-2);
+  }
+  .empty b { display: block; color: var(--ink); font-size: 15px; margin-bottom: 4px; }
+  .empty-text { display: block; max-width: 30em; line-height: 1.6; }
+  .empty .btn { margin-top: 10px; }
   .empty-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 10px 0 8px; }
+  /* 空书架占位：只有墨线，没有底色与图片，空态读作「书架还空着」而不是「下面什么都没有」 */
+  .empty-shelf { display: block; width: 168px; height: 100px; margin: 0 0 10px; color: var(--rule-soft); }
 
   /* 节目单内部 */
   .detail-cover {
@@ -895,13 +917,34 @@
   .thumb[data-ph="s4"], .detail-cover[data-ph="s4"] { --ph-fill: #d1cabb; --ph-line: #a9a398; --ph-glyph: var(--ink); }
   .thumb[data-ph="s5"], .detail-cover[data-ph="s5"] { --ph-fill: #c9c2b1; --ph-line: #a39d90; --ph-glyph: var(--ink); }
 
-  /* 触屏与窄屏 */
-  @media (max-width: 640px), (pointer: coarse) {
-    .btn { min-height: 44px; }
-    .chip { height: 32px; }
-    .chip button { min-width: 28px; min-height: 28px; }
-    .row .cprog .epin { height: 34px; }
+  /* 触屏与窄屏：命中区一律 ≥44×44（App Store / Material 的触摸下限），宽度不足的一并补 min-width。
+     用 padding / min-height 撑高而不是改排版，报头工具栏、页签、翻版按钮的基线对齐保持不变。 */
+  @media (pointer: coarse), (max-width: 768px) {
+    .btn, .pager, .check, .tool, .navitem, .row .ctool, .hchip, .hclear, .hdel,
+    .status-opts button, .seg button, .sim-card, .detail-meta .chipjump, .detail-meta .chipbtn,
+    .row .cprog button, .row .selbox, .row .cprog .epin, .search input, .sync-input, select,
+    .totop, .skip-link, #toast button, .offlinebar .offline-retry, .chip button {
+      min-height: 44px;
+    }
+    /* 宽度本来就够的只补高度；下面这些本来就是小方块（24px 进度键、选择框、「移出」、删除 ×）要双向补。
+       报头的「设置」「帮助」「云同步」只有两三个字宽（26–39px），手指点不准，一并补到 44px。 */
+    .row .cprog button, .row .selbox, .row .ctool, .chip button, .hdel, .hclear, .hchip,
+    .totop, .detail-meta .chipjump, .detail-meta .chipbtn, .tool { min-width: 44px; }
+    .search input, .sync-input, select { height: 44px; }
+    .chip { height: auto; min-height: 44px; }
+    /* 条目标题本身就是一行里的主命中区：行高由 60px 封面撑着，补 44px 不会改变行高节奏 */
+    #schedule .row .row-title, #grid .row .row-title { min-height: 44px; }
+    /* 页脚链接：内联文字链接默认只有 16px 高，触摸下点不准 */
+    footer a { display: inline-flex; align-items: center; min-height: 44px; }
+    .row .cprog { gap: 6px; }
     footer { font-size: 12px; }
+  }
+  /* 窄屏小字号：移动端中文 12px 是可读下限。11px / 11.5px 的说明性文字一律提到 12px。 */
+  @media (max-width: 768px) {
+    #schedule .row .row-num, .row .row-num .m-item, .row .row-num { font-size: 12px; }
+    .detail-cover > span, .sim-card .sim-meta, .row .cprog .eptotal, .syncstate,
+    .searchhist .hlabel, .hclear, .sync-tip, .detail-meta .chip, .detail-meta .chipjump,
+    .detail-meta .chipbtn, .help-panel kbd, .toolgroup-label, html[data-font="sm"] .hint { font-size: 12px; }
   }
   @media (max-width: 640px) {
     .wrap { padding: 0 max(14px, env(safe-area-inset-right, 0px)) 0 max(14px, env(safe-area-inset-left, 0px)); }
@@ -929,7 +972,7 @@
     .schedule .col { border-left: 1px solid var(--rule-soft); }
     .program { position: static; max-height: none; border-left: 0; border-top: 2px solid var(--rule); padding: 16px 0; }
     /* 单栏版面下没有横向空间可分：列表 meta 回到标题下方，左对齐 */
-    #grid .row .row-main { display: flex; flex-direction: column; gap: 2px; }
+    #grid .row .row-main { display: flex; flex-direction: column; gap: 2px; align-items: stretch; }
     #grid .row .row-main::before { display: none; }
     #grid .row .row-meta { justify-content: flex-start; text-align: left; flex-wrap: wrap; gap: 8px; }
     /* 单栏有整行宽度：meta 允许换行显示全部三项，不再靠裁掉第二行来省略 */
@@ -2944,6 +2987,13 @@
   // 保存筛选视图已随「取消视图切换」一并取消（宪章第 2 节），yuc_views_v1 不再读写
 
   // 零结果恢复：逐项放宽一个条件，给出「还有多少部」并支持一键应用
+  // 空书架占位：只有墨线的七本书 + 一条搁板，aria-hidden（空态文案已经说清了含义）。
+  // 用 presentation 属性而不是 style 属性——CSP 没有 style-src 'unsafe-inline'。
+  var SHELF_HTML = '<svg class="empty-shelf" viewBox="0 0 168 100" aria-hidden="true" focusable="false">' +
+    '<path d="M6 92h156" fill="none" stroke="currentColor" stroke-width="2"/>' +
+    '<path d="M16 92V34h13v58zM33 92V24h11v68zM48 92V42h15v50zM67 92V30h12v62zM83 92V46h14v46zM101 92V28h12v64zM117 92V38h13v54zM134 92V50h11v42z" ' +
+    'fill="none" stroke="currentColor" stroke-width="1.5"/>' +
+    '</svg>';
   function countWithFilters(mod) {
     var backup = {};
     var keys = Object.keys(mod);
@@ -2978,11 +3028,11 @@
     var cands = emptyRecoveryActions();
     emptyActions = cands.map(function (c) { return c.mod; });
     if (!cands.length) {
-      emptyEl.innerHTML = '<b>没有找到符合条件的番剧</b>换个关键词或年份试试' +
-        '<br><button class="btn" id="resetFilters" type="button">清除筛选条件</button>';
+      emptyEl.innerHTML = '<b>没有找到符合条件的番剧</b><span class="empty-text">换个关键词或年份试试</span>' +
+        '<button class="btn" id="resetFilters" type="button">清除筛选条件</button>';
       return;
     }
-    emptyEl.innerHTML = '<b>没有找到符合条件的番剧</b>试试只放宽一个条件：' +
+    emptyEl.innerHTML = '<b>没有找到符合条件的番剧</b><span class="empty-text">试试只放宽一个条件：</span>' +
       '<div class="empty-actions">' + cands.map(function (c, i) {
         return '<button class="btn" type="button" data-empty-action="' + i + '" data-empty-kind="' + c.key + '">' +
           escapeHtml(c.label) + ' · ' + c.n + ' 部</button>';
@@ -3065,6 +3115,17 @@
     var isSeason = state.tab === 'season';
     var isMine = state.tab === 'mine';
     var isAll = state.tab === 'all';
+    // 空清单：工具条里的「收藏 0 部」与结果条的「0 部收藏」是两个重复的零标签，收起前者；
+    // 「批量」「清空」在 0 条时没有任何可操作对象，禁用掉（而不是点了没反应），
+    // 顺带把残留的批量态清掉——条目都没了，选择集不该还留着。
+    var zeroMine = isMine && !mineTotal;
+    $('statCount').parentNode.hidden = zeroMine;
+    $('bulkBtn').disabled = zeroMine;
+    $('clearBtn').disabled = zeroMine;
+    if (zeroMine && state.bulk) {
+      state.bulk = false;
+      bulkSel = Object.create(null);
+    }
     $('edition').hidden = !isSeason;
     $('minebar').hidden = !isMine;
     $('searchbar').hidden = isSeason;
@@ -3137,45 +3198,48 @@
     if (!list.length) {
       if (isSeason) {
         emptyEl.innerHTML = !fullReady && fullState !== 'failed'
-          ? '<b>全库数据正在加载</b>稍候即可浏览这一季'
-          : '<b>这一季没有番剧</b>用左右翻版换一季看看';
+          ? '<b>全库数据正在加载</b><span class="empty-text">稍候即可浏览这一季</span>'
+          : '<b>这一季没有番剧</b><span class="empty-text">用左右翻版换一季看看</span>';
       } else if (isMine) {
         // 判定用 mineTotal（已排除库中不存在的 id），不能用 Object.keys(myMap).length。
         // 云同步/数据裁剪会带回库里没有的旧 id，此时 myMap 非空但一条都渲染不出来。
         if (!mineTotal) {
           if (Object.keys(myMap).length) {
-            emptyEl.innerHTML = '<b>收藏里有 ' + Object.keys(myMap).length + ' 条记录不在当前数据库中</b>' +
-              '多来自云同步或旧备份里已被移除的条目，暂时无法展示。' +
-              '<br><button class="btn" id="exportGhostBtn" type="button">导出备份核对</button>';
+            emptyEl.innerHTML = SHELF_HTML +
+              '<b>收藏里有 ' + Object.keys(myMap).length + ' 条记录不在当前数据库中</b>' +
+              '<span class="empty-text">多来自云同步或旧备份里已被移除的条目，暂时无法展示。</span>' +
+              '<button class="btn" id="exportGhostBtn" type="button">导出备份核对</button>';
           } else {
-            emptyEl.innerHTML = '<b>还没有加入任何番剧</b>点开任意番剧，在右侧节目单里按「加入我的番剧」' +
-              '<br><button class="btn" id="browseAllBtn" type="button">去全库检索</button>';
+            emptyEl.innerHTML = SHELF_HTML +
+              '<b>还没有加入任何番剧</b>' +
+              '<span class="empty-text">点开任意番剧，在右侧节目单里按「加入我的番剧」</span>' +
+              '<button class="btn" id="browseAllBtn" type="button">去全库检索</button>';
           }
         } else if (!fullReady) {
           emptyEl.innerHTML = fullState === 'failed'
-            ? '<b>全库数据加载失败</b>部分收藏（不在最近一年）暂无法展示 <button class="btn" id="retryFull" type="button">重新加载</button>'
-            : '<b>全库数据正在加载</b>部分收藏（不在最近一年）稍后即可展示';
+            ? '<b>全库数据加载失败</b><span class="empty-text">部分收藏（不在最近一年）暂无法展示</span><button class="btn" id="retryFull" type="button">重新加载</button>'
+            : '<b>全库数据正在加载</b><span class="empty-text">部分收藏（不在最近一年）稍后即可展示</span>';
         } else if (q) {
-          emptyEl.innerHTML = '<b>没有找到匹配的番剧</b>换个关键词试试' +
-            '<br><button class="btn" id="clearMineFilter" type="button">清除搜索</button>';
+          emptyEl.innerHTML = '<b>没有找到匹配的番剧</b><span class="empty-text">换个关键词试试</span>' +
+            '<button class="btn" id="clearMineFilter" type="button">清除搜索</button>';
         } else {
-          emptyEl.innerHTML = '<b>当前筛选下还没有番剧</b>换个状态看看' +
-            '<br><button class="btn" id="clearMineFilter" type="button">查看全部</button>';
+          emptyEl.innerHTML = '<b>当前筛选下还没有番剧</b><span class="empty-text">换个状态看看</span>' +
+            '<button class="btn" id="clearMineFilter" type="button">查看全部</button>';
         }
       } else if (state.onlyMine) {
-        emptyEl.innerHTML = '<b>当前筛选下还没有已收藏的番剧</b>关闭「只看已收藏」或换个关键词' +
-          '<br><button class="btn" id="resetFilters" type="button">清除筛选条件</button>';
+        emptyEl.innerHTML = '<b>当前筛选下还没有已收藏的番剧</b><span class="empty-text">关闭「只看已收藏」或换个关键词</span>' +
+          '<button class="btn" id="resetFilters" type="button">清除筛选条件</button>';
       } else if (state.hideMine) {
-        emptyEl.innerHTML = '<b>当前筛选下没有未收藏的番剧</b>关闭「隐藏已看」即可看到已收藏条目' +
-          '<br><button class="btn" id="resetFilters" type="button">清除筛选条件</button>';
+        emptyEl.innerHTML = '<b>当前筛选下没有未收藏的番剧</b><span class="empty-text">关闭「隐藏已看」即可看到已收藏条目</span>' +
+          '<button class="btn" id="resetFilters" type="button">清除筛选条件</button>';
       } else if (!fullReady) {
         emptyEl.innerHTML = fullState === 'failed'
-          ? '<b>全库数据加载失败</b>网络较慢或 CDN 不可用 <button class="btn" id="retryFull" type="button">重新加载</button>'
-          : '<b>全库数据正在加载</b>最近一年已可用，稍候即可浏览其他年份';
+          ? '<b>全库数据加载失败</b><span class="empty-text">网络较慢或 CDN 不可用</span><button class="btn" id="retryFull" type="button">重新加载</button>'
+          : '<b>全库数据正在加载</b><span class="empty-text">最近一年已可用，稍候即可浏览其他年份</span>';
       } else if (DATA.length) {
         renderEmptyRecovery();
       } else {
-        emptyEl.innerHTML = '<b>数据还在生成中</b>请稍后刷新页面';
+        emptyEl.innerHTML = '<b>数据还在生成中</b><span class="empty-text">请稍后刷新页面</span>';
       }
     }
     writeHash();
@@ -5391,8 +5455,10 @@
     var el = $('dataHint');
     if (!el) return;
     if (!DATA.length) { el.textContent = '数据未就绪'; return; }
+    // 「全库 N 部」而不是「共 N 部」：结果条已经有一个「N 部 · 季名」，两处同构的数字并排时
+    // 读者分不清哪个是本季、哪个是全库；补上「全库」二字把口径写死。
     el.textContent = fullReady
-      ? '共 ' + DATA.length + ' 部'
+      ? '全库 ' + DATA.length + ' 部'
       : (fullState === 'failed'
         ? '最近一年 ' + DATA.length + ' 部 · 全库加载失败'
         : '最近一年 ' + DATA.length + ' 部 · 全库加载中…');
