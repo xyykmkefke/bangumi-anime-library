@@ -1,14 +1,13 @@
-// 视图一致性检查：同一份清单在网格 / 列表 / 看板 / 日历 / 分组五种呈现下，
-// 都应当渲染出可点的卡片、都能打开对应条目的详情，且不抛异常。
+// 视图一致性检查：本季番组表（七栏 / 翻版）、我的番剧（四状态分组）、全库检索（默认 / 仅未看 / 仅在看 / 按时间排序）
+// 均应渲染出可点条目、都能打开右侧节目单 #program 且 id 对得上，不抛异常。
 //
-// 为什么单独成一个脚本而不是塞进 verify：医生（check-release）按 verify 里的
-// check( 调用数对账文档，往里加断言要同步改三份文档；这类「多组合矩阵」更适合
-// 独立跑（与 perf / check-loading 同一处理方式）。
+// 为什么单独成一个脚本而不是塞进 verify：doctor（check-release）按 verify 里的
+// check( 调用数对账文档，这类多视图矩阵更适合独立跑。
 //
 // 用法：npm run views
 // 退出码：0 全部通过；1 有视图不达标
 
-import { readFile, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -17,15 +16,11 @@ import { assertFlags, envChromePath } from './args.mjs';
 import { startStaticServer } from './static-server.mjs';
 import { acquireBrowserLock } from './browser-lock.mjs';
 
-
-// 这个工具不接受任何开关：拼错的参数会被直接拒绝（见 scripts/args.mjs）
 assertFlags({});
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PORT = 8804;
 const CDP_PORT = 9350;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-;
 
 const BROWSER = [
   envChromePath(),
@@ -37,15 +32,13 @@ const BROWSER = [
 ].filter(Boolean).find((p) => existsSync(p));
 
 const VIEWS = [
-  { name: '全部 · 网格', tab: 0, view: 'grid', group: '' },
-  { name: '全部 · 列表', tab: 0, view: 'list', group: '' },
-  { name: '全部 · 日历', tab: 0, view: 'calendar', group: '' },
-  { name: '我的 · 网格', tab: 1, view: 'grid', group: '' },
-  { name: '我的 · 列表', tab: 1, view: 'list', group: '' },
-  { name: '我的 · 看板', tab: 1, view: 'board', group: '' },
-  { name: '我的 · 分组/首播', tab: 1, view: 'grid', group: 'air' },
-  { name: '我的 · 分组/加入', tab: 1, view: 'grid', group: 'added' },
-  { name: '我的 · 分组/状态', tab: 1, view: 'grid', group: 'status' },
+  { name: '本季番组表（默认）', tab: 'season' },
+  { name: '本季番组表 · 翻版（上一季）', tab: 'season', pager: 'prevSeason' },
+  { name: '我的番剧 · 四状态分组', tab: 'mine', expectGroups: 4, expectTools: true },
+  { name: '全库检索 · 默认列表', tab: 'all', expectFilters: true },
+  { name: '全库检索 · 仅未看', tab: 'all', toggle: 'unseenBtn' },
+  { name: '全库检索 · 仅在看', tab: 'all', toggle: 'watchingBtn' },
+  { name: '全库检索 · 按时间排序', tab: 'all', sort: 'date' },
 ];
 
 async function getDebugPage() {
@@ -87,7 +80,7 @@ function createCdp(ws) {
       ws.send(JSON.stringify({ id, method, params }));
     });
   const evaluate = async (expression) => {
-    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    const r = await send('Runtime.evaluate', { expression, expressionText: expression, awaitPromise: true, returnByValue: true });
     if (r.result && r.result.exceptionDetails) {
       throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 200));
     }
@@ -106,50 +99,74 @@ async function waitReady(cdp, tries = 120) {
   return false;
 }
 
-// 在页面里切到目标视图并核对：条目数、可点链接数、详情能否打开且 id 对得上
-const PROBE = (v) => [
-  '(async function(){',
-  '  var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };',
-  '  document.querySelectorAll(".tab")[' + v.tab + '].click();',
-  '  await wait(250);',
-  '  var sel = document.getElementById("viewSelect");',
-  '  sel.value = "' + v.view + '";',
-  '  sel.dispatchEvent(new Event("change", { bubbles: true }));',
-  '  await wait(250);',
-  '  var groupSel = document.getElementById("groupBy");',
-  '  if (' + (v.group ? 'true' : 'false') + ' && groupSel) {',
-  '    groupSel.value = "' + v.group + '";',
-  '    groupSel.dispatchEvent(new Event("change", { bubbles: true }));',
-  '    await wait(300);',
-  '  }',
-  '  var isCal = "' + v.view + '" === "calendar";',
-  '  var cards = [].slice.call(document.querySelectorAll("#grid .card"));',
-  '  var links = document.querySelectorAll("#grid .card-link").length;',
-  '  var calItems = document.querySelectorAll("#grid .cal-item").length;',
-  '  var first = isCal ? document.querySelector("#grid .cal-item") : cards[0];',
-  '  var openOk = null;',
-  '  if (first) {',
-  '    var id = first.dataset.id || ((first.closest("[data-id]") || {}).dataset || {}).id || null;',
-  '    first.click();',
-  '    await wait(500);',
-  '    var modalOpen = !document.getElementById("modal").hidden;',
-  '    var href = document.getElementById("detailLink").getAttribute("href") || "";',
-  '    openOk = modalOpen && (!id || String(href).split("/").pop() === String(id));',
-  '    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));',
-  '    await wait(200);',
-  '  }',
-  '  return JSON.stringify({',
-  '    rendered: isCal ? calItems : cards.length,',
-  '    links: isCal ? calItems : links,',
-  '    openOk: openOk,',
-  '    emptyShown: !document.getElementById("empty").hidden,',
-  '  });',
-  '})()',
-].join('\n');
+const PROBE = (v) => `(async function () {
+  var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  var tabBtn = document.querySelector('.navitem[data-tab="${v.tab}"]');
+  if (!tabBtn) throw new Error('missing tab ${v.tab}');
+  tabBtn.click();
+  await wait(250);
+  var beforeTitle = (document.getElementById('editionTitle') || {}).textContent || '';
+  if (${JSON.stringify(v.pager || '')}) {
+    var pbtn = document.getElementById(${JSON.stringify(v.pager || '')});
+    if (!pbtn) throw new Error('missing pager');
+    pbtn.click();
+    await wait(250);
+  }
+  if (${JSON.stringify(v.toggle || '')}) {
+    var tbtn = document.getElementById(${JSON.stringify(v.toggle || '')});
+    if (!tbtn) throw new Error('missing toggle');
+    tbtn.click();
+    await wait(250);
+  }
+  if (${JSON.stringify(v.sort || '')}) {
+    var sortEl = document.getElementById('sort');
+    sortEl.value = ${JSON.stringify(v.sort || '')};
+    sortEl.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(250);
+  }
+  var isSeason = ${JSON.stringify(v.tab)} === 'season';
+  var root = document.getElementById(isSeason ? 'schedule' : 'grid');
+  var rows = [].slice.call(root.querySelectorAll('.row'));
+  var links = root.querySelectorAll('.row-link').length;
+  var cols = isSeason ? root.querySelectorAll('.col[aria-label^="周"]').length : 0;
+  var groups = ${JSON.stringify(v.tab)} === 'mine' ? root.querySelectorAll('section.mgroup[data-status]').length : 0;
+  var tools = root.querySelectorAll('.row-tools [data-act="toggle"]').length;
+  var filtersHidden = document.getElementById('filters').hidden;
+  var scheduleHidden = document.getElementById('schedule').hidden;
+  var gridHidden = document.getElementById('grid').hidden;
+  var editionChanged = ${JSON.stringify(Boolean(v.pager))}
+    ? ((document.getElementById('editionTitle') || {}).textContent || '') !== beforeTitle
+    : true;
+
+  var openOk = null;
+  if (rows[0]) {
+    var id = rows[0].dataset.id || null;
+    var link = rows[0].querySelector('.row-link');
+    (link || rows[0]).click();
+    await wait(350);
+    var prog = document.getElementById('program');
+    var href = (document.getElementById('detailLink') || {}).getAttribute('href') || '';
+    openOk = !!prog && !prog.hidden && (!id || String(href).split('/').pop() === String(id));
+    var closeBtn = document.getElementById('modalClose');
+    if (closeBtn) closeBtn.click();
+    await wait(150);
+  }
+  return JSON.stringify({
+    rendered: rows.length,
+    links: links,
+    cols: cols,
+    groups: groups,
+    tools: tools,
+    filtersHidden: filtersHidden,
+    containerOk: isSeason ? (!scheduleHidden && gridHidden) : (scheduleHidden && !gridHidden),
+    editionChanged: editionChanged,
+    openOk: openOk,
+    emptyShown: !document.getElementById('empty').hidden,
+  });
+})()`;
 
 async function main() {
   if (!BROWSER) throw new Error('未找到 Edge/Chrome（可用 CHROME_PATH 指定）');
-  const browser = BROWSER;
   const profile = profileDir('views');
   await rm(profile, { recursive: true, force: true });
   const server = await startStaticServer(ROOT, PORT);
@@ -158,8 +175,8 @@ async function main() {
   const results = [];
 
   try {
-await acquireBrowserLock({ label: 'check-views' });
-    child = spawn(browser, [
+    await acquireBrowserLock({ label: 'check-views' });
+    child = spawn(BROWSER, [
       '--headless=new',
       '--disable-gpu',
       '--no-first-run',
@@ -181,24 +198,23 @@ await acquireBrowserLock({ label: 'check-views' });
     await sleep(1200);
     if (!await waitReady(cdp)) throw new Error('页面未就绪（__FULL_DATA_READY 未置位）');
 
-    // 种 3 条我的番剧，覆盖三种状态，让看板/分组有内容
-    const seeded = await cdp.evaluate([
-      '(function(){',
-      '  var d = (window.ANIME_DATA || []).filter(function (x) { return (Number(x.e) || 0) > 4; }).slice(0, 3);',
-      '  var map = {};',
-      '  d.forEach(function (x, i) {',
-      '    map[String(x.i)] = { s: ["want","doing","done"][i], t: Date.now() - i * 86400000, ep: i, u: Date.now() };',
-      '  });',
-      "  localStorage.setItem('yuc_my_anime_v1', JSON.stringify(map));",
-      "  localStorage.setItem('yuc_deleted_v1', '{}');",
-      '  return Object.keys(map).length;',
-      '})()',
-    ].join('\n'));
-    if (seeded !== 3) throw new Error('种子数据写入失败（' + seeded + '）');
+    // 种 4 条我的番剧，覆盖全部四种状态，让我的番剧四组与全库「仅未看/仅在看」都有内容
+    const seeded = await cdp.evaluate(`(function () {
+      var d = (window.ANIME_DATA || []).filter(function (x) { return (Number(x.e) || 0) > 4; }).slice(0, 4);
+      var map = {};
+      var st = ['want', 'doing', 'done', 'drop'];
+      d.forEach(function (x, i) {
+        map[String(x.i)] = { s: st[i], t: Date.now() - i * 86400000, ep: i, u: Date.now() };
+      });
+      localStorage.setItem('yuc_my_anime_v1', JSON.stringify(map));
+      localStorage.setItem('yuc_deleted_v1', '{}');
+      return Object.keys(map).length;
+    })()`);
+    if (seeded !== 4) throw new Error('种子数据写入失败（' + seeded + '）');
 
     for (const v of VIEWS) {
-      await cdp.send('Page.reload');
-      await sleep(1000);
+      await cdp.evaluate(`localStorage.removeItem('yuc_prefs_v1'); location.replace('http://127.0.0.1:${PORT}/')`);
+      await sleep(900);
       if (!await waitReady(cdp)) throw new Error(`切到「${v.name}」前页面未就绪`);
       let info = null;
       try {
@@ -207,7 +223,12 @@ await acquireBrowserLock({ label: 'check-views' });
         results.push({ name: v.name, ok: false, detail: '探测失败 ' + e.message.slice(0, 80) });
         continue;
       }
-      const ok = info.rendered > 0 && info.links > 0 && info.openOk === true && info.emptyShown === false;
+      let ok = info.rendered > 0 && info.links > 0 && info.openOk === true &&
+        info.emptyShown === false && info.containerOk === true && info.editionChanged === true;
+      if (v.tab === 'season') ok = ok && info.cols === 7 && info.tools === 0;
+      if (v.expectGroups) ok = ok && info.groups === v.expectGroups;
+      if (v.expectTools) ok = ok && info.tools === info.rendered;
+      if (v.expectFilters) ok = ok && info.filtersHidden === false;
       results.push({
         name: v.name,
         ok,

@@ -1,16 +1,10 @@
 // 跨标签页一致性 + 生命周期：同时开两个真实标签页，验证「一边改、另一边收到」与最终收敛；
 // 再把标签冻结几秒后唤醒，确认数据与交互仍然可用。
 //
-// 为什么需要单独一个脚本：`verify` 里对跨标签页合并只用合成事件测过
-// （`window.dispatchEvent(new StorageEvent(...))`），而真实机制是浏览器只在**其他**
-// 文档里派发 storage 事件——合成事件能通过不代表真开两个标签也能通过。
-// 冻结/唤醒同理：冻结期间定时器与空闲回调会被挂起，只有真实的 lifecycle 事件能验出来。
-// 单文档测试无法覆盖，所以放在这里。
-//
 // 用法：npm run multi-tab
 // 退出码：0 全部通过；1 有不一致或出现 JS 异常
 
-import { readFile, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -19,15 +13,11 @@ import { assertFlags, envChromePath } from './args.mjs';
 import { startStaticServer } from './static-server.mjs';
 import { acquireBrowserLock } from './browser-lock.mjs';
 
-
-// 这个工具不接受任何开关：拼错的参数会被直接拒绝（见 scripts/args.mjs）
 assertFlags({});
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PORT = 8813;
 const CDP_PORT = 9359;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-;
 
 const BROWSER = [
   envChromePath(),
@@ -109,7 +99,7 @@ async function main() {
   let b = null;
 
   try {
-await acquireBrowserLock({ label: 'check-multi-tab' });
+    await acquireBrowserLock({ label: 'check-multi-tab' });
     child = spawn(BROWSER, [
       '--headless=new',
       '--disable-gpu',
@@ -133,8 +123,7 @@ await acquireBrowserLock({ label: 'check-multi-tab' });
     await sleep(1200);
     if (!await waitReady(b)) throw new Error('标签 B 未就绪');
 
-    // 同一基线：3 条，四种状态用三种
-    const seed = `(function(){
+    const seed = `(function () {
       var d = (window.ANIME_DATA || []).filter(function (x) { return (Number(x.e) || 0) > 2; }).slice(0, 3);
       var map = {};
       d.forEach(function (x, i) { map[String(x.i)] = { s: 'want', t: 1700000000000 + i, ep: 0, u: 1700000001000 + i }; });
@@ -148,28 +137,33 @@ await acquireBrowserLock({ label: 'check-multi-tab' });
     await a.send('Page.reload'); await sleep(1000); await waitReady(a);
     await b.send('Page.reload'); await sleep(1000); await waitReady(b);
 
-    const targetId = await a.evaluate('String((window.ANIME_DATA || [])[3].i)');
-
-    // A 点卡片「加入」→ B 必须收到（真实 storage 事件）
-    const added = await a.evaluate(`(async function(){
+    // 新版全库检索为只读行：先切到「全库检索」，点开未收藏条目，在节目单里按「加入我的番剧」
+    const added = await a.evaluate(`(async function () {
       var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
-      var input = document.getElementById('search');
-      input.value = '';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      await wait(300);
-      var card = document.querySelector('#grid .card[data-id="${targetId}"]');
-      if (!card) return 'no-card';
-      var btn = card.querySelector('[data-act="toggle"]');
-      if (!btn) return 'no-btn';
-      btn.click();
+      document.querySelector('.navitem[data-tab="all"]').click();
+      await wait(250);
+      var map = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}');
+      var row = [].slice.call(document.querySelectorAll('#grid .row')).find(function (r) {
+        return r.dataset.id && !map[r.dataset.id];
+      });
+      if (!row) return 'no-row';
+      var id = row.dataset.id;
+      var link = row.querySelector('.row-link');
+      if (!link) return 'no-link';
+      link.click();
+      await wait(250);
+      var toggle = document.getElementById('detailToggle');
+      if (!toggle) return 'no-detailToggle';
+      toggle.click();
       await wait(200);
-      return JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')['${targetId}'] ? 'added' : 'not-added';
+      var closeBtn = document.getElementById('modalClose');
+      if (closeBtn) closeBtn.click();
+      var saved = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}');
+      return saved[id] ? id : 'not-added';
     })()`);
-    record(added === 'added', 'A 加入后本页写入成功', String(added));
+    const targetId = /^\d+$/.test(String(added)) ? String(added) : '';
+    record(Boolean(targetId), 'A 加入后本页写入成功', String(added));
 
-    // 必须读 B **渲染出来的**计数，而不是 localStorage：同源共享存储里
-    // A 写完 B 直接 getItem 必然是新值，与 B 是否收到 storage 事件无关——
-    // 那样的断言恒真，监听器整个失效也照样「收到」。
     let mineInB = -1;
     for (let i = 0; i < 24; i += 1) {
       mineInB = Number(await b.evaluate("document.getElementById('mineCount').textContent"));
@@ -178,29 +172,29 @@ await acquireBrowserLock({ label: 'check-multi-tab' });
     }
     record(mineInB === 4, 'B 的界面跟随 A 的新增（真实 storage 事件 + 重渲染）', String(mineInB));
 
-    // B 改成「看完」→ A 必须收到
-    await b.evaluate(`(function(){
-      var map = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}');
-      map['${targetId}'] = { s: 'done', t: map['${targetId}'].t, ep: 1, u: Date.now() };
-      localStorage.setItem('yuc_my_anime_v1', JSON.stringify(map));
-      return 'written';
-    })()`);
-    // 同上：读 A 的「我的番剧」状态行里渲染出的 done 计数（种子 3 条都是 want，
-    // 只有 storage 事件把 B 的修改合并进 A 的内存清单之后才会变成 1）。
+    if (targetId) {
+      await b.evaluate(`(function () {
+        var map = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}');
+        if (!map['${targetId}']) return 'missing';
+        map['${targetId}'] = { s: 'done', t: map['${targetId}'].t, ep: 1, u: Date.now() };
+        localStorage.setItem('yuc_my_anime_v1', JSON.stringify(map));
+        return 'written';
+      })()`);
+    }
+    // 读 A「我的番剧」里渲染出的「看完」分组计数（种子 3 条都是 want，只有合并进 B 的改动才会变成 1）
     let doneInA = 'none';
     for (let i = 0; i < 24; i += 1) {
-      doneInA = await a.evaluate(`(async function(){
-        document.querySelectorAll('.tab')[1].click();
+      doneInA = await a.evaluate(`(async function () {
+        document.querySelector('.navitem[data-tab="mine"]').click();
         await new Promise(function (r) { setTimeout(r, 120); });
-        var n = document.querySelector('#statusRow [data-status="done"] .n');
-        return n ? n.textContent : 'none';
+        var n = document.querySelector('#grid section.mgroup[data-status="done"] .col-head .n');
+        return n ? n.textContent.trim() : 'none';
       })()`);
       if (doneInA === '1') break;
       await sleep(250);
     }
     record(doneInA === '1', 'A 的界面跟随 B 的状态修改（真实 storage 事件 + 重渲染）', doneInA);
 
-    // 收敛：两页最终一致，且稳定（再等 1.5s 不再变化）
     const mapA1 = await a.evaluate("localStorage.getItem('yuc_my_anime_v1')");
     const mapB1 = await b.evaluate("localStorage.getItem('yuc_my_anime_v1')");
     await sleep(1500);
@@ -210,12 +204,9 @@ await acquireBrowserLock({ label: 'check-multi-tab' });
       '两页清单收敛且稳定（无回写抖动）',
       `items=${Object.keys(JSON.parse(mapA1 || '{}')).length} stable=${mapA1 === mapA2}`);
 
-    // 生命周期：后台标签被冻结（移动端常见）再唤醒后，数据与交互都要还在。
-    // 冻结期间定时器/空闲回调会被挂起，若应用有「等某个回调才继续」的路径，
-    // 唤醒后会停在那里——这类问题在普通用例里永远看不到。
     const beforeFreeze = await a.evaluate(`JSON.stringify({
       ready: window.__FULL_DATA_READY === true,
-      cards: document.querySelectorAll('#grid .card').length
+      rows: document.querySelectorAll('#grid .row').length
     })`);
     await a.send('Page.setWebLifecycleState', { state: 'frozen' });
     await sleep(2500);
@@ -223,22 +214,23 @@ await acquireBrowserLock({ label: 'check-multi-tab' });
     await sleep(600);
     const afterFreeze = await a.evaluate(`JSON.stringify({
       ready: window.__FULL_DATA_READY === true,
-      cards: document.querySelectorAll('#grid .card').length
+      rows: document.querySelectorAll('#grid .row').length
     })`);
     record(beforeFreeze === afterFreeze && JSON.parse(afterFreeze).ready === true,
       '冻结 2.5s 再唤醒后数据与列表保持', `${beforeFreeze} → ${afterFreeze}`);
 
     const afterFreezeInteraction = await a.evaluate(`(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      const link = document.querySelector('#grid .card-link');
-      if (!link) return 'no-card';
+      const link = document.querySelector('#grid .row-link');
+      if (!link) return 'no-row';
       link.click();
-      await wait(500);
-      const open = !document.getElementById('modal').hidden;
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await wait(400);
+      const open = !document.getElementById('program').hidden;
+      const closeBtn = document.getElementById('modalClose');
+      if (closeBtn) closeBtn.click();
       return open ? 'open' : 'closed';
     })()`);
-    record(afterFreezeInteraction === 'open', '冻结唤醒后详情仍可打开', afterFreezeInteraction);
+    record(afterFreezeInteraction === 'open', '冻结唤醒后节目单仍可打开', afterFreezeInteraction);
 
     const jsErrors = [...a.events, ...b.events].filter((e) => e.method === 'Runtime.exceptionThrown');
     record(jsErrors.length === 0, '无 JS 异常', String(jsErrors.length));

@@ -1,10 +1,10 @@
 // 加载期搜索：全库数据未就绪时，搜索不能假报「没有找到」，就绪后需按当前词自动出结果。
-// 独立于 verify 的原因：本项依赖干净的初始页面状态（无 SW、无残留偏好、无复杂视图），
+// 独立于 verify 的原因：本项依赖干净的初始页面状态（无 SW、无残留偏好），
 // 而 verify 跑到中段时页面状态已被上百个用例改变，插入时序类断言不可靠。
-// 用法：node scripts/check-loading-search.mjs [--keep]
+// 用法：node scripts/check-loading-search.mjs
 // 退出码 0 = 通过；1 = 有失败项
 
-import { readFile, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -13,8 +13,6 @@ import { assertFlags, envChromePath } from './args.mjs';
 import { startStaticServer } from './static-server.mjs';
 import { acquireBrowserLock } from './browser-lock.mjs';
 
-
-// 这个工具不接受任何开关：拼错的参数会被直接拒绝（见 scripts/args.mjs）
 assertFlags({});
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PORT = 8794;
@@ -31,12 +29,7 @@ const BROWSERS = [
   '/usr/bin/chromium',
 ].filter(Boolean);
 
-;
-
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-// 全库数据持续延迟，直到显式清除。必须持续：加载期搜索本身会触发 loadFullData()，
-// 若只延迟一次，该请求会立即完成、窗口关闭，测不到加载期状态。
 const serverState = { delayMs: 0 };
 
 async function getDebugPage() {
@@ -72,7 +65,7 @@ function createCdp(ws) {
         pending.delete(id);
         reject(new Error(`CDP ${method} 超时`));
       }, TIMEOUT);
-      pending.set(id, { resolve, timer });
+      pending.set(id, { resolve, reject, timer });
       ws.send(JSON.stringify({ id, method, params }));
     });
   const evaluate = async (expression) => {
@@ -101,7 +94,6 @@ function pickSample() {
   const full = readArr('anime-data.js');
   const lite = readArr('anime-lite.js');
   const liteIds = new Set(lite.map((x) => String(x.i)));
-  // 关键词要在此条目中唯一出现，避免搜到一堆
   for (const item of full) {
     if (!item.n || liteIds.has(String(item.i)) || item.n.length < 6) continue;
     const kw = item.n.slice(0, 4);
@@ -124,7 +116,6 @@ async function main() {
   const profile = profileDir('loading-search');
   await rm(profile, { recursive: true, force: true });
   const server = await startStaticServer(ROOT, PORT, {
-    // /__delay 是测试专用路由：把全库数据的响应压慢，制造「首屏已出、全库未就绪」的窗口
     before: (reqUrl, res) => {
       if (reqUrl.pathname !== '/__delay') return false;
       serverState.delayMs = Math.min(Number(reqUrl.searchParams.get('ms') || 0), 20000);
@@ -142,7 +133,7 @@ async function main() {
   let ws = null;
 
   try {
-await acquireBrowserLock({ label: 'check-loading-search' });
+    await acquireBrowserLock({ label: 'check-loading-search' });
     child = spawn(browser, [
       '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run',
       ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
@@ -160,39 +151,35 @@ await acquireBrowserLock({ label: 'check-loading-search' });
     await cdp.send('Page.enable');
     await cdp.send('Network.enable');
 
-    // 全新 profile：SW 尚未注册，但保险起见仍禁用缓存
     await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
 
-    // 打开延迟，然后导航
     await fetch(`http://127.0.0.1:${PORT}/__delay?ms=${DELAY_MS}`);
-    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/?ls=1` });
+    // 纸色改版默认落地在「本季番组表」（搜索栏隐藏），直接进入「全库检索」窗口测加载期搜索
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/?ls=1#tab=all` });
 
-    // 等首屏（lite）渲染，此时全库仍在路上
-    let liteCards = 0;
+    let liteRows = 0;
     for (let i = 0; i < 120; i += 1) {
       const r = await cdp.evaluate(
-        "location.search.includes('ls=1') ? document.querySelectorAll('#grid .card').length : -1",
+        "location.search.includes('ls=1') ? document.querySelectorAll('#grid .row').length : -1",
       ).catch(() => -1);
-      if (r > 0) { liteCards = r; break; }
+      if (r > 0) { liteRows = r; break; }
       await sleep(100);
     }
-    check('首屏在加载期已可浏览（lite 已渲染）', liteCards > 0, `${liteCards} 张卡片`);
+    check('首屏在加载期已可浏览（lite 已渲染）', liteRows > 0, `${liteRows} 条`);
 
     const notReadyYet = await cdp.evaluate('window.__FULL_DATA_READY !== true');
     check('此刻全库尚未就绪（成功制造加载窗口）', notReadyYet === true);
 
-    // 加载期搜索：必须在窗口内完成，因此输入后立刻取样，不再等待
     const loadingNote = await cdp.evaluate(`(async () => {
       const sw = document.getElementById('search');
       sw.value = ${JSON.stringify(sample.kw)};
       sw.dispatchEvent(new Event('input', { bubbles: true }));
-      // 搜索有 140ms 防抖；等它落地，但仍远小于 ${DELAY_MS}ms 的数据延迟
       await new Promise((r) => setTimeout(r, 320));
       const empty = document.getElementById('empty');
       const txt = empty && !empty.hidden ? empty.textContent : '';
       return JSON.stringify({
         ready: window.__FULL_DATA_READY === true,
-        cards: document.querySelectorAll('#grid .card').length,
+        rows: document.querySelectorAll('#grid .row').length,
         q: sw.value,
         emptyHidden: empty ? empty.hidden : null,
         text: txt.slice(0, 60),
@@ -221,32 +208,30 @@ await acquireBrowserLock({ label: 'check-loading-search' });
       `q=${JSON.stringify(loadingState.q)}`,
     );
 
-    // 等全库就绪，验证结果自动出现（不需要重新输入）
     let readyNote = '';
     let readyOk = false;
     for (let i = 0; i < 200; i += 1) {
       readyNote = await cdp.evaluate(`(() => {
         if (window.__FULL_DATA_READY !== true) return 'not-ready';
-        const titles = [...document.querySelectorAll('#grid .card .title')].map((n) => n.textContent);
+        const titles = [...document.querySelectorAll('#grid .row .row-title')].map((n) => n.textContent);
         return JSON.stringify({
           total: (window.ANIME_DATA || []).length,
           q: document.getElementById('search').value,
-          cards: titles.length,
+          rows: titles.length,
           hit: titles.some((t) => t.includes(${JSON.stringify(sample.kw)})),
         });
       })()`);
       if (readyNote !== 'not-ready') {
         const st = JSON.parse(readyNote);
-        readyOk = st.hit && st.cards > 0 && st.q === sample.kw;
+        readyOk = st.hit && st.rows > 0 && st.q === sample.kw;
         break;
       }
       await sleep(150);
     }
     check('全库就绪后按当前关键词自动出结果（无需重搜）', readyOk, readyNote);
 
-    // 对照：确认真的没有走「清空搜索」的路径
-    const finalCards = await cdp.evaluate("document.querySelectorAll('#grid .card').length");
-    check('就绪后结果数量已收敛到关键词命中数', finalCards >= 1 && finalCards < liteCards, `${finalCards} 张`);
+    const finalRows = await cdp.evaluate("document.querySelectorAll('#grid .row').length");
+    check('就绪后结果数量已收敛到关键词命中数', finalRows >= 1 && finalRows < liteRows, `${finalRows} 条`);
 
     const failed = results.filter((r) => !r.ok);
     console.log(`\n结果：${results.length - failed.length}/${results.length} 通过`);
