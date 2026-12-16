@@ -1,0 +1,59 @@
+name: refresh-data
+
+# 定时抓取 Bangumi 番剧数据并重建 lite / 拼音索引，有变化才提交。
+# 失败时不提交（线上保留旧数据），并自动开 issue 告警。
+# 首次请先手动 workflow_dispatch 验证命令链能跑通，再依赖 schedule。
+on:
+  schedule:
+    - cron: '41 4 * * 1'   # 每周一 04:41 UTC（低峰分钟，避开整点拥堵）
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: refresh-data
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 抓取 + 构建 + 数据校验
+        # fetch-data 内置缩水保护：合并条数不足现有 90% 默认拒写并退出非 0。
+        # 任一步失败即终止，后续不会提交（旧数据保留）。
+        run: |
+          npm run fetch-data
+          npm run build-lite
+          npm run build-pinyin
+          npm run check-data
+
+      - name: 有变更才自动提交
+        uses: stefanzweifel/git-auto-commit-action@v7
+        with:
+          commit_message: "chore(data): 定时自动刷新"
+
+      - name: 失败时告警
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          body="定时数据刷新失败（$(date -u +%Y-%m-%dT%H:%MZ)），线上保留上一次成功数据。日志：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          num=$(gh issue list --state open --search "数据刷新失败 in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --body "$body"
+          else
+            gh issue create --title "数据刷新失败" --body "$body"
+          fi
