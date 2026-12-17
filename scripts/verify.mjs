@@ -5790,6 +5790,15 @@ await acquireBrowserLock({ label: 'verify' });
       if (n > 0) { detailCards = n; break; }
       await sleep(80);
     }
+    // 全库数据是首屏之后才异步加载的（requestIdleCallback timeout 1200ms / setTimeout 300ms）。
+    // 若在请求真正发出前就进入 detailBefore 并放行，heldFull 会为空；随后请求才被 Fetch.pause，
+    // 却已错过放行循环，全库永远停在「未就绪」——这正是 CI 慢环境下 held:0、断言超时打红的根因。
+    // 因此先轮询等到 anime-data.js 请求确实被扣住（heldFull 非空）再继续，避免依赖固定 sleep 时序。
+    let heldWait = 0;
+    for (let i = 0; i < 200 && heldFull.length === 0; i += 1) {
+      await sleep(100);
+      heldWait = i + 1;
+    }
     // 年份=全部 + 按时间升序：lite 的第一条不可能是全库的第一条（1990 年的就在库里），
     // 所以「上一部」在只有 lite 时必然禁用，全库到达后必然可用——判据不需要猜数据。
     const detailBefore = await cdp.evaluate(`(async () => {
@@ -5840,7 +5849,7 @@ await acquireBrowserLock({ label: 'verify' });
       detailPre.prevDisabled === true && detailPost.ready === true &&
       detailPost.panelHidden === false && detailPost.prevDisabled === false &&
       /^上一部：/.test(detailPost.prevTitle || ''),
-      JSON.stringify({ rows: detailCards, held: heldFull.length, before: detailPre, after: detailPost }),
+      JSON.stringify({ rows: detailCards, held: heldFull.length, heldWait, before: detailPre, after: detailPost }),
     );
     await cdp.send('Fetch.disable').catch(() => {});
     await cdp.send('Network.setCacheDisabled', { cacheDisabled: false }).catch(() => {});
