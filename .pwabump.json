@@ -1,0 +1,7 @@
+{
+  "rules": [
+    { "file": "package.json", "find": "\"version\": \"{old}\"", "replace": "\"version\": \"{new}\"" },
+    { "file": "manifest.webmanifest", "find": "\"version\": \"{old}\"", "replace": "\"version\": \"{new}\"" },
+    { "file": "index.html", "find": "<meta name=\"version\" content=\"{old}\">", "replace": "<meta name=\"version\" content=\"{new}\">" }
+  ]
+}
