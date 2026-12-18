@@ -1000,7 +1000,117 @@
   @keyframes loadslide {
     0% { transform: translateX(-110%); }
     100% { transform: translateX(320%); }
-  }</style>
+  }
+  /* ===== 2026-12-18 UX 复审补齐：可读字号下限 / 等宽数字全覆盖 / 状态符号化 / 展示字号自适应 =====
+     只做视觉层覆盖，不改 DOM 结构与类名，不动 body 字号机制（--fs-body / html[data-font]）。
+     规则统一后置，靠源顺序覆盖上文同一选择器的字号，尽量不逐条改动原规则。 */
+
+  /* ① 等宽数字全覆盖：评分 / 话数 / 日期 / 计数 / 版号一律 tabular-nums（该属性可继承到子节点） */
+  .meta, .badge.score, .epin, .eptotal, .row-num, .resultbar b, .n, .tl-date, .board-count,
+  .navcount, .minebar .stat b, .bulk-count, .modal-sub, .detail-meta .chip, .chip,
+  .program h2, .edition-title, .help-panel kbd, .sync-desc code, #dataUpdated {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+  }
+
+  /* ② 次要小字下限：11–12.5px 统一提到 13px（辅助信息可读底线；正文/标题字号不动） */
+  .navcount,
+  .toolgroup-label,
+  .schedule .col-head .n,
+  .mgroup .col-head .n,
+  .row .row-sub,
+  .row .mark,
+  .col-empty,
+  .row .ctool,
+  .row .cprog,
+  .row .cprog .epin,
+  .row .cprog .eptotal,
+  footer,
+  select,
+  .hchip,
+  .hclear,
+  .hdel,
+  .searchhist .hlabel,
+  .check,
+  .notice,
+  .offlinebar,
+  .minebar .stat,
+  .backup-hint,
+  .bulkbar .bulk-count,
+  .syncstate,
+  .chip,
+  .resultbar span,
+  .hint,
+  .detail-cover,
+  .detail-cover > span,
+  .modal-sub,
+  .detail-nav .btn,
+  .status-opts button,
+  .detail-meta .chip,
+  .detail-meta .chipjump,
+  .detail-meta .chipbtn,
+  .similar-head,
+  .sim-card .sim-title,
+  .sim-card .sim-meta,
+  .help-panel li,
+  .help-panel kbd,
+  .seg button,
+  .sync-desc,
+  .sync-desc code,
+  .sync-label,
+  .sync-status,
+  .sync-tip,
+  #toast button {
+    font-size: 13px;
+  }
+  .btn { font-size: 13px; }
+
+  /* 番组表 meta（#schedule 下权重更高，必须指名覆盖）：11px → 13px */
+  #schedule .row .row-num,
+  #schedule .row .row-num .m-item,
+  #grid .row .row-num,
+  .row .row-num {
+    font-size: 13px;
+  }
+  /* 窄屏媒体块里 .m-item / .minebar 按钮的权重更高，这里用同权重后置补齐 */
+  .row .row-num .m-item { font-size: 13px; }
+  .minebar .btn, .minebar select { font-size: 13px; }
+
+  /* 七栏标题在窄栏的降级档同步抬高，任何栏宽都不低于 13px（标题区恒 2 行，裁切不溢出） */
+  @container schedcol (max-width: 175px) { #schedule .row .row-title { font-size: 14px; } }
+  @container schedcol (max-width: 150px) { #schedule .row .row-title { font-size: 13px; } }
+  @container schedcol (max-width: 120px) { #schedule .row .row-title { font-size: 13px; } }
+
+  /* 小号档保底可读：基础 13px；用户主动选「小」时仍给 12.5px（原 11px 偏小） */
+  html[data-font="sm"] .hint { font-size: 12.5px; }
+
+  /* ③ 状态符号化：云同步指示不再只靠小方块颜色，叠加 ✓ / … / ! 符号（状态文字仍由运行时填充） */
+  .syncstate::before {
+    content: '•';
+    width: auto;
+    height: auto;
+    background: transparent;
+    color: var(--ink-2);
+    font-size: 1em;
+    line-height: 1;
+  }
+  .syncstate.ok::before { content: '✓'; color: var(--st-done); }
+  .syncstate.busy::before { content: '…'; color: var(--st-doing); }
+  .syncstate.err::before { content: '!'; color: var(--vermilion); }
+
+  /* ④ 展示型字号用 clamp() 自适应：窄屏不挤、宽屏不虚（桌面值与原固定字号一致） */
+  .masthead-name { font-size: clamp(22px, 1.6vw + 16px, 26px); }
+  .edition-title { font-size: clamp(17px, 1.2vw + 14px, 20px); }
+  .program h2 { font-size: clamp(16px, 1vw + 13px, 19px); }
+
+  /* ⑤ 反 AI 味：去掉「节目单 / 数据 / 系统」这类小眉标的过宽字距，改为紧凑常规字距 */
+  .program-kicker { letter-spacing: 0.02em; }
+  .toolgroup-label { letter-spacing: 0.02em; }
+  .more-sum::after { font-size: 12px; }
+
+  /* ⑥ 安全区：底部更正启事条避开 iPhone 主屏指示条 */
+  .toast { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+</style>
 </head>
 <body>
 
