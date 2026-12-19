@@ -52,10 +52,10 @@ jobs:
           CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
         run: npm run verify
 
-      - name: 无障碍扫描（axe-core，报告模式）
+      - name: 无障碍扫描（axe-core，--check 硬门禁）
         env:
           CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
-        run: node scripts/a11y.mjs
+        run: node scripts/a11y.mjs --check
 
       - name: 对比度审计门禁
         env:
