@@ -4,7 +4,11 @@
 // 用法：node scripts/sync-readme-stats.mjs [--dry]
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { assertFlags } from './args.mjs';
 
+// 参数校验先于一切：拼错的开关不能被当成「没传」（见 scripts/args.mjs）。
+// 否则 `--dr`（少个 y）会被当成不带 --dry，脚本会直接写回 README.md。
+assertFlags({ flags: ['--dry'] });
 const ROOT = path.resolve(import.meta.dirname, '..');
 const dry = process.argv.includes('--dry');
 
