@@ -78,8 +78,9 @@
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
     background-image: none !important;
-    transition: none !important;
   }
+  /* 注：全局禁用 transition 已放开，仅保留宪章 §6 的三种动效（见文件末尾 @keyframes 与相关规则），
+     其余组件默认无过渡（原文本就没有 transition 声明）。 */
 
   html, body { background: var(--paper); color: var(--ink); }
   body { font-family: var(--font-sans); }
@@ -176,8 +177,9 @@
   [hidden] { display: none !important; }
 
   /* 版面：正文 + 右侧节目单栏 */
-  .page { display: grid; grid-template-columns: minmax(0, 1fr) 340px; align-items: start; }
-  .page-main { min-width: 0; padding-right: 24px; }
+  /* 节目单改为覆盖式浮层（Q1-B）：版面恒为单列，七栏保持全宽，不再被 340px 侧栏压窄 */
+  .page { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+  .page-main { min-width: 0; padding-right: 0; }
   .page.no-program { grid-template-columns: minmax(0, 1fr); }
   .page.no-program .page-main { padding-right: 0; }
 
@@ -196,14 +198,17 @@
     justify-content: space-between;
     align-items: baseline;
     padding: 8px 10px;
+    border-top: 2px solid var(--rule);
     border-bottom: 2px solid var(--rule);
     font-family: var(--font-serif);
     font-weight: 700;
-    font-size: 14px;
+    font-size: var(--fs-head);
   }
-  .schedule .col-head .n { font-family: var(--font-mono); font-size: 12px; font-weight: 400; color: var(--ink-2); }
+  .schedule .col-head .n { font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: var(--ink-2); }
+  /* 星期未定：与上面七栏同一张栅格（固定 7 列），保留栏头与对齐基线，条目两行排布，
+     不再退化成 auto-fill 的通用网格（A-1） */
   .schedule .col.unset { grid-column: 1 / -1; border-top: 2px solid var(--rule); border-left: 1px solid var(--rule-soft); }
-  .schedule .col.unset .rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+  .schedule .col.unset .rows { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 
   /* 条目行：线代卡片，没有盒子 */
   .row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-bottom: 1px solid var(--rule-soft); min-width: 0; }
@@ -220,14 +225,21 @@
   .row .mark { color: var(--vermilion); font-size: 12px; white-space: nowrap; }
   .row-link { display: block; color: inherit; text-decoration: none; }
 
-  /* 节目单栏 */
+  /* 节目单栏：覆盖式浮层（Q1-B）——固定覆盖在视口右侧，不占版面栅格列，七栏永远全宽。
+     不加半透明遮罩（宪章 §7 不做半透明叠色），靠 2px 左线区分；打开时焦点移入面板（见 openDetail）。 */
   .program {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 70;
+    width: min(420px, 92vw);
+    background: var(--paper);
     border-left: 2px solid var(--rule);
-    padding: 16px 0 16px 20px;
-    position: sticky;
-    top: 12px;
-    max-height: calc(100vh - 24px);
+    padding: 16px 20px calc(20px + env(safe-area-inset-bottom, 0px));
     overflow: auto;
+    overscroll-behavior: contain;
+    max-height: none;
   }
   .program-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
   .program-kicker { font-family: var(--font-serif); font-size: 13px; letter-spacing: 0.12em; color: var(--vermilion); }
@@ -335,9 +347,17 @@
 
   html, body { margin: 0; padding: 0; }
   body { min-height: 100vh; font-size: var(--fs-body); }
-  :root { --fs-body: 14px; }
-  html[data-font="sm"] { --fs-body: 13px; }
-  html[data-font="lg"] { --fs-body: 16px; }
+  /* 字号档位真正驱动一套 token：切「小 / 标准 / 大」时正文与标题同步变化（A-4） */
+  :root {
+    --fs-body: 14px;
+    --fs-small: 13px;
+    --fs-title: 14px;
+    --fs-head: 16px;
+    --fs-display: 20px;
+    --fs-nav: 16px;
+  }
+  html[data-font="sm"] { --fs-body: 13px; --fs-small: 12px; --fs-title: 13px; --fs-head: 15px; --fs-display: 18px; --fs-nav: 15px; }
+  html[data-font="lg"] { --fs-body: 16px; --fs-small: 14px; --fs-title: 16px; --fs-head: 18px; --fs-display: 22px; --fs-nav: 18px; }
 
   ::-webkit-scrollbar { height: 8px; width: 8px; }
 
@@ -962,7 +982,12 @@
     .page-main { padding-right: 0; }
     .schedule { grid-template-columns: minmax(0, 1fr); }
     .schedule .col { border-left: 1px solid var(--rule-soft); }
-    .program { position: static; max-height: none; border-left: 0; border-top: 2px solid var(--rule); padding: 16px 0; }
+    /* 浮层在移动端继续覆盖（不再回落到 static 的整页底部）：宽度收到视口内 */
+    .program { width: min(420px, 94vw); }
+    /* 单栏断点：【A-7】取消标题 min-height，让标题按实际行数收缩，一屏条目数不再被腰斩 */
+    #schedule .row .row-title { min-height: 0; max-height: none; -webkit-line-clamp: 3; }
+    /* 星期未定在单栏下改回一列，否则 7 列会挤成细条（A-1） */
+    .schedule .col.unset .rows { grid-template-columns: minmax(0, 1fr); }
     /* 单栏版面下没有横向空间可分：列表 meta 回到标题下方，左对齐 */
     #grid .row .row-main { display: flex; flex-direction: column; gap: 2px; align-items: stretch; }
     #grid .row .row-main::before { display: none; }
@@ -1090,4 +1115,52 @@
    触屏 44px 由上文媒体查询负责；此处限定「宽屏 + 细指针」，不覆盖触屏规则。 */
 @media (min-width: 769px) and (pointer: fine) {
   footer a { display: inline-flex; align-items: center; min-height: 24px; }
+}
+/* ===== 2026-12-19 修复：移动输入 16px / 320 首屏压缩 / 三种动效 / 字号 token 落地 ===== */
+
+/* B-06：移动端三个输入 ≥16px（iOS Safari 聚焦不缩放）。规则置文件末尾，源顺序压过上文 13px 汇总规则；
+   `.row .cprog .epin` 特异性 0,3,0，此处同特异性后置必生效。 */
+@media (pointer: coarse), (max-width: 768px) {
+  .search input, .sync-input, .row .cprog .epin { font-size: 16px; }
+}
+
+/* A-4：关键文字用字号 token，切档有可见变化（正文/导航/标题/栏头已在各自规则改为 var(--fs-*)） */
+.navitem { font-size: var(--fs-nav); }
+.row .row-title { font-size: var(--fs-title); }
+.edition-title { font-size: var(--fs-display); }
+.resultbar b { font-size: var(--fs-small); }
+
+/* A-2：窄屏首屏压缩——取消吸顶报头、季度控件收成单行横向可滚、报头内边距收紧，让 320 首屏出现 ≥3 条 */
+@media (max-width: 640px) {
+  header { position: static; }
+  .masthead { gap: 8px; padding: 8px 0 6px; }
+  .masthead-name { font-size: 20px; }
+  .nav { gap: 10px; }
+  .navitem { font-size: 14px; padding: 4px 0; }
+  .tool { padding: 4px 0; font-size: 12px; }
+  .edition { flex-wrap: nowrap; overflow-x: auto; gap: 6px; padding: 8px 0; scrollbar-width: none; }
+  .edition::-webkit-scrollbar { display: none; }
+  .edition-title { font-size: 16px; white-space: nowrap; }
+  .pager { flex: 0 0 auto; padding: 3px 8px; font-size: 12px; }
+  .resultbar { margin-bottom: 6px; min-height: 18px; }
+}
+
+/* B-04 辅助：1024 这类中等视口每栏约 140px，窄栏把封面缩到 38×51、收紧内边距，
+   使标题区 ≥80px（约 6 字/行）；七栏全宽后即使打开节目单浮层也不会退化成「1 字/行」。 */
+@container schedcol (max-width: 160px) {
+  #schedule .row .thumb { width: 38px; height: 51px; }
+  #schedule .row { padding-left: 6px; padding-right: 6px; }
+}
+
+/* A-3：宪章 §6 三种动效——翻版 240ms / 节目单展开 180ms / 更正启事 120ms；
+   prefers-reduced-motion 下全部降为 0（宪章 §6 末句）。 */
+@keyframes page-flip { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes program-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
+#schedule.flip { animation: page-flip 240ms cubic-bezier(.2, .8, .2, 1); }
+.program:not([hidden]) { animation: program-in 180ms cubic-bezier(.2, .8, .2, 1); }
+.toast { transition: opacity 120ms ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  #schedule.flip, .program:not([hidden]) { animation: none; }
+  .toast { transition: none; }
 }

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-VkbCFDD7Goc1b9cbjwpLqPeWrCke+O0SwoT3qOLQhrI=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Vs2zlcRcRLGGicq5y/uwOL5gKYMTbUDJESUYMzvOtF4=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -147,13 +147,13 @@
       <div class="empty" id="empty" hidden></div>
     </div>
 
-    <aside class="program" id="program" aria-label="节目单" hidden>
+    <aside class="program" id="program" role="region" aria-label="节目单" aria-labelledby="modalTitle" hidden>
       <div class="program-head">
         <span class="program-kicker">节目单</span>
         <button class="btn" id="modalClose" type="button">收起</button>
       </div>
       <div class="detail-cover" id="detailCover"></div>
-      <h2 id="modalTitle"></h2>
+      <h2 id="modalTitle" tabindex="-1"></h2>
       <p class="modal-sub" id="modalSub"></p>
       <div class="detail-nav" id="detailNav" hidden>
         <button class="btn" id="detailPrev" type="button">‹ 上一部</button>
@@ -1111,6 +1111,13 @@
     state.year = String(year);
     state.season = seq[idx];
     render();
+    // 翻版动效（宪章 §6，240ms）：render 已重绘内容，重设 class 重新触发 animation（A-3）
+    var schedAnim = $('schedule');
+    if (schedAnim) {
+      schedAnim.classList.remove('flip');
+      void schedAnim.offsetWidth;
+      schedAnim.classList.add('flip');
+    }
   }
 
   // 当前年份与季度，超出数据范围时收敛到边界。
@@ -2464,6 +2471,12 @@
     pageEl.classList.remove('no-program');
     // 切到另一部时回到栏顶，避免沿用上一部的滚动位置
     if (switched) modalEl.scrollTop = 0;
+    // 打开 / 切换节目单时把焦点交给面板标题：键盘用户按 Enter 后焦点落在面板内，
+    // ←/→ 连续浏览立即可用（它们要求焦点在面板内），读屏也会读出番名（A-5）。
+    var detailTitleEl = $('modalTitle');
+    if (detailTitleEl && typeof detailTitleEl.focus === 'function') {
+      try { detailTitleEl.focus({ preventScroll: true }); } catch (e) { detailTitleEl.focus(); }
+    }
     writeHash();
   }
 

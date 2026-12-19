@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <rect width="512" height="512" fill="#0a0b0d"/>
-  <rect x="72" y="72" width="368" height="368" rx="84" fill="#7c86e8"/>
+  <rect x="72" y="72" width="368" height="368" rx="84" fill="#b52f26"/>
   <text x="256" y="334" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, sans-serif"
-        font-size="244" font-weight="700" fill="#ffffff">番</text>
+        font-size="244" font-weight="700" fill="#f4f1ea">番</text>
 </svg>
