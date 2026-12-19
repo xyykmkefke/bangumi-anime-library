@@ -1084,3 +1084,10 @@
 
   /* ⑥ 安全区：底部更正启事条避开 iPhone 主屏指示条 */
   .toast { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+
+/* ===== 前端设计守则 §1 落地（2026-12-19）=====
+   桌面命中区 ≥24×24 CSS px（WCAG 2.2 SC 2.5.8 AA）。
+   触屏 44px 由上文媒体查询负责；此处限定「宽屏 + 细指针」，不覆盖触屏规则。 */
+@media (min-width: 769px) and (pointer: fine) {
+  footer a { display: inline-flex; align-items: center; min-height: 24px; }
+}
