@@ -39,6 +39,8 @@ jobs:
           npm run build-lite
           npm run build-pinyin
           npm run check-data
+          # 数据校验通过后，把 README 里「随数据刷新的统计数字」对齐到新数据（治本：不再静默漂移）。
+          node scripts/sync-readme-stats.mjs
 
       - name: 有变更才自动提交
         uses: stefanzweifel/git-auto-commit-action@v7
