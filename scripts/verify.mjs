@@ -63,7 +63,7 @@ function createCdp(ws) {
   const listeners = [];
 
   // CDP 请求超时：CI 慢网络/页面脚本挂起时避免永久等待
-  const TIMEOUT_MS = 20000;
+  const TIMEOUT_MS = 60000;
   function rejectAll(reason) {
     for (const [, entry] of pending) {
       clearTimeout(entry.timer);
@@ -1849,7 +1849,7 @@ await acquireBrowserLock({ label: 'verify' });
     // 点「显示更多」逐批追加，直到隐藏为止（条数变多后可能需要点多次）
     const pagingEndRaw = await cdp.evaluate(`(async () => {
       let guard = 0;
-      while (!document.getElementById('loadMore').hidden && guard < 60) {
+      while (!document.getElementById('loadMore').hidden && guard < 100) {
         document.getElementById('loadMoreBtn').click();
         guard += 1;
         await new Promise((r) => setTimeout(r, 120));
