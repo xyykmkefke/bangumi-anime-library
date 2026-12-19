@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * 1'
 
 jobs:
   verify:
@@ -23,6 +25,9 @@ jobs:
 
       - name: 安装依赖
         run: npm ci
+
+      - name: index.html 体积预算
+        run: node -e "const fs=require('fs');const budget=262718;const n=fs.statSync('index.html').size;if(n>budget){console.error('index.html '+n+' 字节，超出预算 '+budget+'（当前体积*1.15）');process.exit(1)}console.log('index.html '+n+' 字节，预算 '+budget)"
 
       - name: 发布一致性自检
         run: npm run doctor
