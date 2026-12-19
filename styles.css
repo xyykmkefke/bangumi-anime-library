@@ -1164,3 +1164,39 @@
   #schedule.flip, .program:not([hidden]) { animation: none; }
   .toast { transition: none; }
 }
+
+/* ===== 2026-12-19 Phase 1 / Phase 2 追加覆盖层（全部追加在文件末尾，靠源顺序覆盖同特异性旧规则） ===== */
+
+/* P1-1.2 季度控件 ≤640px：取消横向滚动，改两行——版次独占第一行像报头，翻版按钮排第二行。
+   旧规则（≤640 的 `flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none`）被本块覆盖，
+   `scrollbar-width:none` 留着无害（已无溢出）。不加渐隐遮罩（宪章 §7 禁渐变）。 */
+@media (max-width: 640px) {
+  .edition { flex-wrap: wrap; overflow-x: visible; gap: 6px 8px; padding: 8px 0; }
+  .edition-title { order: -1; flex: 1 0 100%; }
+  .pager { flex: 0 0 auto; padding: 3px 8px; font-size: 12px; }
+}
+
+/* P2-1 触屏/窄屏：番组表标题恢复 44px 命中区（源顺序压过 styles.css:988 的 min-height:0） */
+@media (pointer: coarse), (max-width: 768px) {
+  #schedule .row .row-title { min-height: 44px; }
+  .pager { min-width: 44px; }          /* 「本季」实测 42×44，宽度差 2px */
+  select { font-size: 16px; }          /* 移动端输入 ≥16px，防 iOS 聚焦自动缩放 */
+}
+/* P2-2 桌面细指针：标题 ≥24×24（#grid 桌面 240 个 20px 高、769–900 单栏 215 个 20px 高） */
+@media (min-width: 769px) and (pointer: fine) {
+  #schedule .row .row-title, #grid .row .row-title { min-height: 24px; min-width: 24px; }
+}
+
+/* P1-1.1 窄栏（≤165px，实测 m1024 ≈140px）：标题放开 3 行、meta 独占整栏宽一行。
+   本块必须排在 P2-2 之后：两者对 `#schedule .row .row-title` 同特异性（1,2,0），
+   窄栏里 4.2em（≥24px，仍达标）要压过 P2-2 的 min-height:24px，否则短标题会缩回单行、栏内行高参差。 */
+@container schedcol (max-width: 165px) {
+  #schedule .row { display: grid; grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 6px; row-gap: 2px; padding-left: 5px; padding-right: 5px; }
+  #schedule .row .row-main { display: contents; }   /* title/meta 直接进 .row 栅格 */
+  #schedule .row .thumb { grid-column: 1; grid-row: 1; width: 32px; height: 43px; }
+  #schedule .row .row-title { grid-column: 2; grid-row: 1;
+    -webkit-line-clamp: 3; min-height: 4.2em; max-height: 4.2em; }
+  #schedule .row .row-meta { grid-column: 1 / -1; grid-row: 2; overflow: visible; }
+  #schedule .row .row-num { height: auto; }
+}
