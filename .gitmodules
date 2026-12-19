@@ -1,0 +1,3 @@
+[submodule ".pwa-kit"]
+	path = .pwa-kit
+	url = https://github.com/xyykmkefke/pwa-kit

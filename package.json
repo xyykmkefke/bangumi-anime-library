@@ -24,7 +24,8 @@
     "multi-tab": "node scripts/check-multi-tab.mjs",
     "cold-start": "node scripts/cold-start-online.mjs",
     "test": "node scripts/check-sw-hostname.mjs",
-    "check-csp": "node scripts/check-csp.mjs"
+    "check-csp": "node scripts/check-csp.mjs",
+    "bump": "node .pwa-kit/bump.mjs . "
   },
   "keywords": [
     "anime",
