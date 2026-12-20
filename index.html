@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Vs2zlcRcRLGGicq5y/uwOL5gKYMTbUDJESUYMzvOtF4=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-cxgcv0sk7K/azqKVISO9nsPE+SaQLro7WfbOkuI2aUc=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -22,7 +22,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#f4f1ea">
-<meta name="version" content="1.6.76">
+<meta name="version" content="1.6.77">
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -111,20 +111,24 @@
       <!-- 检索栏：我的番剧与全库检索共用；筛选行只在全库检索出现 -->
       <div class="searchbar" id="searchbar" hidden>
         <div class="search">
-          <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
-          <input id="search" type="search" placeholder="搜索番名或拼音首字母（空格分隔，-词 排除）" autocomplete="off" aria-label="搜索番名">
+          <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="search" type="search" placeholder="搜索番名或拼音首字母（空格分隔，-词 排除）" autocomplete="off" aria-label="搜索番名" title="搜索番名或拼音首字母；空格分隔多个词，-词 表示排除">
           <div class="searchhist" id="searchHist" hidden></div>
         </div>
+        <!-- 窄屏（≤768px）筛选默认折叠：四个 select + 五个勾选会把首屏吃光。
+             展开状态落为 #filters 的 hidden（由 render() 计算），开关自身不写 prefs。
+             chips 是 #filters 的兄弟节点，折叠时已生效的筛选依然看得见、可单独移除。 -->
+        <button class="btn filter-toggle" id="filterToggle" type="button" aria-expanded="true" aria-controls="filters" hidden>筛选</button>
         <div class="filters" id="filters">
-          <select id="platform" aria-label="平台类型"><option value="all">全部类型</option></select>
-          <select id="region" aria-label="地区"><option value="all">全部地区</option></select>
-          <select id="genre" aria-label="题材"><option value="all">全部题材</option></select>
-          <select id="sort" aria-label="排序方式">
+          <span class="sel"><select id="platform" aria-label="平台类型"><option value="all">全部类型</option></select></span>
+          <span class="sel"><select id="region" aria-label="地区"><option value="all">全部地区</option></select></span>
+          <span class="sel"><select id="genre" aria-label="题材"><option value="all">全部题材</option></select></span>
+          <span class="sel"><select id="sort" aria-label="排序方式">
             <option value="score">按评分</option>
             <option value="heat">按热度</option>
             <option value="date">按时间</option>
             <option value="name">按名称</option>
-          </select>
+          </select></span>
           <button class="check" id="unseenBtn" type="button" aria-pressed="false" title="只看还没看的（想看）">仅未看</button>
           <button class="check" id="watchingBtn" type="button" aria-pressed="false" title="只看正在看的">仅在看</button>
           <button class="check" id="hideMineBtn" type="button" aria-pressed="false" title="隐藏已加入我的番剧的条目">隐藏已看</button>
@@ -172,7 +176,17 @@
 </main>
 
 <footer class="wrap">
-  数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a> · 通过镜像接口生成 · 封面版权归原作者所有 · 数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span> · <span title="项目版本">v1.6.76</span>
+  <!-- 两行网格：正文里不再用「·」串把五段信息连成一行（390 宽下折三行、读作一句话）。
+       每行两格，格间用 1px 竖线分隔；版本号仍是 `<span title="项目版本">`，doctor 按此核对。 -->
+  <div class="foot-row">
+    <span>数据来源 <a href="https://bgm.tv" target="_blank" rel="noreferrer">Bangumi 番组计划</a></span>
+    <span>通过镜像接口生成</span>
+    <span>封面版权归原作者所有</span>
+  </div>
+  <div class="foot-row">
+    <span>数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span></span>
+    <span title="项目版本">v1.6.77</span>
+  </div>
 </footer>
 
 <div class="help" id="help" hidden>
@@ -413,11 +427,22 @@
   var PAGE_SIZE = 240;
   // 上一次渲染的筛选指纹：变化时才把「显示更多」展开的条数收回第一批
   var lastListKey = '';
+  // 上一次真正画进 #schedule 的内容指纹（列表 key + 清单版本 + 条目 id 序列）：
+  // 全库补齐（applyFullData）会再走一遍 render()，但当前季度那 234 条往往一条都没变——
+  // 指纹相同就跳过 innerHTML 重写，省掉 100ms+ 的整块重排（实测最长任务 144ms → 见 Phase 2 UX-07b）。
+  var lastScheduleSig = '';
+  // 番组表补帧的 rAF 句柄：一帧里只画前 4 栏，余下 3 栏 + 星期未定留到下一帧（见 paintSchedule）
+  var scheduleFrame = 0;
+  // 窄屏筛选折叠态：只在 ≤768px 有意义，不写 prefs（每次进页面都从折叠开始）
+  var filtersOpen = false;
+  var narrowF = window.matchMedia ? window.matchMedia('(max-width: 768px)') : null;
+  function isNarrowFilters() { return !!(narrowF && narrowF.matches); }
 
   function updateLoadMore(total, shown, paged) {
     var rest = paged && total > shown ? total - shown : 0;
     $('loadMore').hidden = !rest;
-    if (rest) $('loadMoreBtn').textContent = '还有 ' + rest + ' 部 · 显示更多';
+    // 「还有 12 部，显示更多」：按钮文案是一句祈使句，用逗号而不是间隔号
+    if (rest) $('loadMoreBtn').textContent = '还有 ' + rest + ' 部，显示更多';
   }
   var emptyEl = $('empty');
   var emptyActions = [];
@@ -932,10 +957,11 @@
       return '<span class="hitem"><button class="hchip' + (i === histIndex ? ' active' : '') +
         '" type="button" data-q="' +
         escapeHtml(q) + '">' + escapeHtml(q) + '</button>' +
+        // 几个「×」在列表里读起来一样：aria-label 带上被删的那条词（读屏用户才分得清删哪条）
         '<button class="hdel" type="button" data-del="' + escapeHtml(q) +
-        '" aria-label="删除这条搜索历史" title="删除">×</button></span>';
+        '" aria-label="删除搜索历史「' + escapeHtml(q) + '」" title="删除">×</button></span>';
     }).join('');
-    html += '<button class="hclear" type="button">清除历史</button>';
+    html += '<button class="hclear" type="button" aria-label="清除全部搜索历史">清除历史</button>';
     box.innerHTML = html;
   }
 
@@ -1790,11 +1816,14 @@
     var score = x.s ? Number(x.s).toFixed(1) : '暂无';
     // meta 拆成三项（评分 / 话数 / 平台），每项一个不可拆的盒子（.m-item）：
     // 栏宽不够时整项折到第二行被裁掉，不会像原来那样连成一串被 text-overflow 从半个字段处砍断。
-    // 完整文本 nums 恒进 .row-meta 的 title 属性。
+    // 分隔符不再写进文本——由 CSS `.m-item + .m-item::before` 画 1px 竖线：
+    // 读屏念出来是「8.5 12话 TV」而不是「8.5 点 12话 点 TV」，视觉上也是版面的线而不是排字符号。
     var metaItems = [score, x.e ? x.e + '话' : '', x.p || ''].filter(Boolean);
     var nums = metaItems.join(' · ');
     var metaHtml = metaItems.map(function (t, i) {
-      return '<span class="m-item">' + (i ? ' · ' : '') + escapeHtml(t) + '</span>';
+      // data-na：缺评分时的「暂无」不加粗、不抢「真评分」的领读位置
+      var na = i === 0 && !x.s ? ' data-na="1"' : '';
+      return '<span class="m-item"' + na + '>' + escapeHtml(t) + '</span>';
     }).join('');
     // 在看是这份版面里唯一的朱红标记：其余全是墨与纸的灰阶
     var mark = entry && entry.s === 'doing'
@@ -1847,7 +1876,9 @@
   var WEEK_COLS = ['月', '火', '水', '木', '金', '土', '日'];
   var WEEK_FULL = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 
-  function scheduleHtml(list) {
+  // 番组表按栏拆开：一次渲染 234 行 ≈ 190KB HTML + 2 万节点，整块 innerHTML 是一次长任务。
+  // 拆成两帧——第一帧 4 栏（含全部栏头节奏），下一帧补 3 栏 + 星期未定（UX-07a）。
+  function scheduleCols(list) {
     var cols = WEEK_COLS.map(function () { return []; });
     var unset = [];
     list.forEach(function (x) {
@@ -1855,20 +1886,33 @@
       if (w >= 1 && w <= 7 && w === Math.floor(w)) cols[w - 1].push(x);
       else unset.push(x);
     });
-    var html = cols.map(function (items, i) {
-      return '<section class="col" aria-label="' + WEEK_FULL[i] + '">' +
-        '<h3 class="col-head"><span>' + WEEK_COLS[i] + '</span><span class="n">' + items.length + '</span></h3>' +
-        '<div class="rows">' +
-        (items.length ? items.map(function (x) { return rowHtml(x, { axis: 'w' }); }).join('') : '<p class="col-empty">无</p>') +
-        '</div></section>';
-    }).join('');
+    return { cols: cols, unset: unset };
+  }
+
+  function colHtml(items, i) {
+    return '<section class="col" aria-label="' + WEEK_FULL[i] + '">' +
+      '<h3 class="col-head"><span>' + WEEK_COLS[i] + '</span><span class="n">' + items.length + '</span></h3>' +
+      '<div class="rows">' +
+      (items.length ? items.map(function (x) { return rowHtml(x, { axis: 'w' }); }).join('') : '<p class="col-empty">无</p>') +
+      '</div></section>';
+  }
+
+  // total：分帧时先画一半行，栏头数字仍必须是**总条数**（传 slice 的 length 会少一半）
+  function unsetColHtml(unset, total) {
     // 「星期未定」只在真的有条目时出现，横跨七栏
-    if (unset.length) {
-      html += '<section class="col unset" aria-label="星期未定">' +
-        '<h3 class="col-head"><span>星期未定</span><span class="n">' + unset.length + '</span></h3>' +
-        '<div class="rows">' + unset.map(function (x) { return rowHtml(x, { axis: 'w' }); }).join('') + '</div></section>';
-    }
-    return html;
+    if (!unset.length) return '';
+    var n = typeof total === 'number' ? total : unset.length;
+    return '<section class="col unset" aria-label="星期未定">' +
+      '<h3 class="col-head"><span>星期未定</span><span class="n">' + n + '</span></h3>' +
+      '<div class="rows">' + unset.map(function (x) { return rowHtml(x, { axis: 'w' }); }).join('') + '</div></section>';
+  }
+
+  // part === 1 只给前 4 栏，part === 2 给后 3 栏 + 星期未定，都不传则是完整一份
+  function scheduleHtml(list, part) {
+    var g = scheduleCols(list);
+    if (part === 1) return g.cols.slice(0, 4).map(colHtml).join('');
+    if (part === 2) return g.cols.slice(4).map(function (items, i) { return colHtml(items, i + 4); }).join('') + unsetColHtml(g.unset);
+    return g.cols.map(colHtml).join('') + unsetColHtml(g.unset);
   }
 
   // 我的番剧：按状态分四组，每组一个栏头 + 条目行
@@ -2082,8 +2126,10 @@
     }
     emptyEl.innerHTML = '<b>没有找到符合条件的番剧</b><span class="empty-text">试试只放宽一个条件：</span>' +
       '<div class="empty-actions">' + cands.map(function (c, i) {
+        // 「清除搜索「xx」（12 部）」：括号里的数字是放宽后能看到的条数，用括号而不是「· N 部」，
+        // 读屏念出来是一句完整的话，视觉上也不与页面其他地方的分隔符撞车。
         return '<button class="btn" type="button" data-empty-action="' + i + '" data-empty-kind="' + c.key + '">' +
-          escapeHtml(c.label) + ' · ' + c.n + ' 部</button>';
+          escapeHtml(c.label) + '（' + c.n + ' 部）</button>';
       }).join('') + '</div>' +
       '<button class="btn" id="resetFilters" type="button">清除筛选条件</button>';
   }
@@ -2134,6 +2180,80 @@
     gridEl.appendChild(frag);
   }
 
+  // 行装饰：只让第一条进入 Tab 序列，其余用方向键移动，避免逐行 Tab 数百次；
+  // 首屏前 5 张封面优先加载，其余保持按需懒加载。
+  function decorateRows(root) {
+    if (!root) return;
+    var rowLinks = root.querySelectorAll('.row-link');
+    for (var cli = 0; cli < rowLinks.length; cli += 1) {
+      rowLinks[cli].tabIndex = cli === 0 ? 0 : -1;
+    }
+    var firstImgs = root.querySelectorAll('.thumb img');
+    for (var bi = 0; bi < firstImgs.length && bi < 5; bi += 1) {
+      firstImgs[bi].setAttribute('loading', 'eager');
+      firstImgs[bi].setAttribute('fetchpriority', 'high');
+    }
+  }
+
+  // 番组表分帧绘制（UX-07a）：一帧只画一批，其余留到后续帧。
+  // 234 行 ≈ 190KB HTML，一次写完是一段 100ms+ 的长任务（实测最长 144ms）。
+  // 按「行数」而不是「栏数」切：本期七栏实测 8/11/16/14/24/24/30 行 + 星期未定 88 行，
+  // 按栏切成「前 4 栏 / 后 3 栏」会让第二帧扛 166 行（实测仍是一段 55ms 长任务），所以改成
+  // 3+2+2 栏 + 星期未定对半分，每帧 35～54 行。连着重渲染时先取消上一帧的尾巴。
+  function paintSchedule(list) {
+    var el = $('schedule');
+    if (!el) return;
+    if (scheduleFrame) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(scheduleFrame);
+      scheduleFrame = 0;
+    }
+    el.setAttribute('aria-busy', 'true');
+    // 分帧期间「.row 数量 > 0」不再是「画完了」的信号（第一帧只有三栏），
+    // 给脚本一个明确的完成标记：paint=painting → done。门禁的等待条件读这个。
+    el.dataset.paint = 'painting';
+    if (typeof requestAnimationFrame !== 'function') {
+      el.innerHTML = scheduleHtml(list);
+      el.setAttribute('aria-busy', 'false');
+      el.dataset.paint = 'done';
+      decorateRows(el);
+      return;
+    }
+    var g = scheduleCols(list);
+    var chunks = [[0, 3], [3, 2], [5, 2]];
+    var mid = Math.ceil(g.unset.length / 2);
+    var step = 0;
+    function paintChunk() {
+      var html = '';
+      if (step < chunks.length) {
+        var c = chunks[step];
+        html = g.cols.slice(c[0], c[0] + c[1]).map(function (items, i) { return colHtml(items, c[0] + i); }).join('');
+      } else if (step === chunks.length) {
+        html = unsetColHtml(g.unset.slice(0, mid), g.unset.length);
+      } else {
+        // 星期未定后半段：往已经存在的 .col.unset .rows 里追加
+        var box = el.querySelector('.col.unset .rows');
+        if (box && mid < g.unset.length) {
+          box.insertAdjacentHTML('beforeend',
+            g.unset.slice(mid).map(function (x) { return rowHtml(x, { axis: 'w' }); }).join(''));
+        }
+      }
+      if (html) {
+        if (step === 0) el.innerHTML = html;
+        else el.insertAdjacentHTML('beforeend', html);
+      }
+      step += 1;
+      if (step > chunks.length + 1) {
+        el.setAttribute('aria-busy', 'false');
+        el.dataset.paint = 'done';
+        decorateRows(el);
+        scheduleFrame = 0;
+        return;
+      }
+      scheduleFrame = requestAnimationFrame(paintChunk);
+    }
+    paintChunk();
+  }
+
   function editionLabel() {
     var names = { '1': '冬季', '4': '春季', '7': '夏季', '10': '秋季' };
     return state.year + ' 年 ' + state.season + ' 月' + (names[state.season] || '');
@@ -2177,23 +2297,36 @@
     $('edition').hidden = !isSeason;
     $('minebar').hidden = !isMine;
     $('searchbar').hidden = isSeason;
-    $('filters').hidden = !isAll;
-    $('schedule').hidden = !isSeason;
-    $('grid').hidden = isSeason;
-    if (isSeason) $('editionTitle').textContent = editionLabel();
-
-    // 筛选按钮与「清除筛选」共用一套计数
+    // 筛选按钮与「清除筛选」共用一套计数（先算：折叠开关的文案要用它）
     var filterCount = (state.platform !== 'all' ? 1 : 0) + (state.region !== 'all' ? 1 : 0) +
       (state.genre !== 'all' ? 1 : 0) +
       (state.status !== 'all' ? 1 : 0) + (state.onlyMine ? 1 : 0) +
       (state.highScore ? 1 : 0) + (state.hideMine ? 1 : 0) + (state.q.trim() ? 1 : 0);
+    // 窄屏筛选折叠（P0-4 前置）：≤768px 默认收起，由 #filterToggle 展开；
+    // 宽屏恒展开、开关隐藏。折叠态只落在 #filters 的 hidden 上，不写 prefs——
+    // 用户下次进页面仍是「先看到列表」，而不是继承上一次的展开状态。
+    var narrowNow = isNarrowFilters();
+    var showFilters = isAll && (!narrowNow || filtersOpen);
+    $('filters').hidden = !showFilters;
+    var fToggle = $('filterToggle');
+    if (fToggle) {
+      fToggle.hidden = !(narrowNow && isAll);
+      fToggle.setAttribute('aria-expanded', filtersOpen ? 'true' : 'false');
+      // 文案只报「有哪些条件」（筛选 / 筛选（2）），展开状态交给 aria-expanded 与右侧箭头：
+      // 状态说两遍（「展开」+「▸」）读屏会念成「筛选，展开，折叠按钮」这种半句话。
+      fToggle.textContent = '筛选' + (filterCount ? '（' + filterCount + '）' : '');
+    }
+    $('schedule').hidden = !isSeason;
+    $('grid').hidden = isSeason;
+    if (isSeason) $('editionTitle').textContent = editionLabel();
+
     renderChips();
     renderBulkBar();
     renderSyncState();
     // 常驻「清除筛选」：有筛选条件时才出现，避免空结果时才找得到重置入口
     var clearFiltersBtn = $('clearFiltersBtn');
     clearFiltersBtn.hidden = !filterCount;
-    clearFiltersBtn.textContent = filterCount > 1 ? '清除筛选 · ' + filterCount : '清除筛选';
+    clearFiltersBtn.textContent = filterCount > 1 ? '清除筛选（' + filterCount + '）' : '清除筛选';
     renderBackupHint();
     if (isMine) $('statCount').textContent = mineTotal;
 
@@ -2201,11 +2334,12 @@
     var countText = String(list.length);
     var labelText;
     if (isSeason) {
-      labelText = '部 · ' + editionLabel();
+      // 版次已经在上一行的 .edition-title 里，结果条不再重复一遍「2026 年 4 月春季」
+      labelText = '部';
     } else if (isMine) {
       // 「已看番剧」这个说法在「我的番剧」里名不副实：清单同时装着想看/在看/弃番。
       // 文案只陈述「这是当前筛选下的条数」，具体分布交给四个分组栏头。
-      labelText = list.length === mineTotal ? '部收藏' : '部 · 当前筛选';
+      labelText = list.length === mineTotal ? '部收藏' : '部（当前筛选）';
     } else if (q) {
       labelText = '条全库搜索结果';
     } else {
@@ -2215,8 +2349,16 @@
     $('resultLabel').textContent = labelText;
 
     if (isSeason) {
-      $('schedule').innerHTML = scheduleHtml(list);
-      $('schedule').setAttribute('aria-busy', 'false');
+      // 内容指纹：列表 key + 清单版本（增删改收藏会 bump mapRev）+ 条目 id 序列。
+      // 三者全同 = 这一屏一个字节都不会变，直接跳过重写（全库补齐时省掉一次 234 行的整块重排）。
+      var scheduleSig = listKey + '|' + mapRev + '|' + list.length + ':' +
+        list.map(function (x) { return x.i; }).join(',');
+      if (scheduleSig !== lastScheduleSig) {
+        lastScheduleSig = scheduleSig;
+        paintSchedule(list);
+      } else {
+        $('schedule').setAttribute('aria-busy', 'false');
+      }
     } else if (isMine) {
       // 清单按状态分组：分组必须看到全部条目，分页会切掉某一组
       syncCards(mineGroupsHtml(list));
@@ -2229,17 +2371,9 @@
     }
     if (!isAll) $('loadMore').hidden = true;
 
-    // 只让第一条进入 Tab 序列，其余用方向键移动，避免逐行 Tab 数百次
-    var rowLinks = (isSeason ? $('schedule') : gridEl).querySelectorAll('.row-link');
-    for (var cli = 0; cli < rowLinks.length; cli += 1) {
-      rowLinks[cli].tabIndex = cli === 0 ? 0 : -1;
-    }
-    // 首屏前 5 张封面优先加载，其余保持按需懒加载
-    var firstImgs = (isSeason ? $('schedule') : gridEl).querySelectorAll('.thumb img');
-    for (var bi = 0; bi < firstImgs.length && bi < 5; bi += 1) {
-      firstImgs[bi].setAttribute('loading', 'eager');
-      firstImgs[bi].setAttribute('fetchpriority', 'high');
-    }
+    // 只让第一条进入 Tab 序列，其余用方向键移动，避免逐行 Tab 数百次；
+    // 首屏前 5 张封面优先加载，其余保持按需懒加载。番组表补帧后要再跑一次（见 paintSchedule）。
+    decorateRows(isSeason ? $('schedule') : gridEl);
 
     emptyEl.hidden = list.length > 0;
     emptyActions = [];
@@ -2261,7 +2395,7 @@
             emptyEl.innerHTML = SHELF_HTML +
               '<b>还没有加入任何番剧</b>' +
               '<span class="empty-text">点开任意番剧，在右侧节目单里按「加入我的番剧」</span>' +
-              '<button class="btn" id="browseAllBtn" type="button">去全库检索</button>';
+              '<button class="btn primary" id="browseAllBtn" type="button">去全库检索</button>';
           }
         } else if (!fullReady) {
           emptyEl.innerHTML = fullState === 'failed'
@@ -2449,12 +2583,12 @@
 
     var sims = similarItems(item, 4);
     $('detailSimilar').innerHTML = sims.length
-      ? '<div class="similar-head">相似推荐 · 同类型同地区</div><div class="similar-list">' +
+      ? '<div class="similar-head">相似推荐（同类型同地区）</div><div class="similar-list">' +
         sims.map(function (x) {
           return '<button class="sim-card" type="button" data-sim="' + escapeHtml(String(x.i)) + '">' +
             '<span class="sim-title">' + escapeHtml(x.cn || x.n || '未知番剧') + '</span>' +
             '<span class="sim-meta">' + (x.s ? Number(x.s).toFixed(1) : '暂无') +
-            (x.d ? ' · ' + escapeHtml(x.d) : '') + '</span></button>';
+            (x.d ? '，' + escapeHtml(x.d) : '') + '</span></button>';
         }).join('') + '</div>'
       : '';
   }
@@ -2722,6 +2856,26 @@
     toast('已清除筛选条件');
   });
 
+  // 窄屏筛选折叠开关：只切一个会话内变量，不写 prefs（见 render() 里的注释）。
+  // 展开后把焦点送进第一个 select，键盘用户不必再 Tab 一遍。
+  var filterToggleEl = $('filterToggle');
+  if (filterToggleEl) {
+    filterToggleEl.addEventListener('click', function () {
+      filtersOpen = !filtersOpen;
+      render();
+      if (filtersOpen) {
+        var first = $('filters') && $('filters').querySelector('select');
+        if (first && typeof first.focus === 'function') {
+          try { first.focus({ preventScroll: true }); } catch (e) { first.focus(); }
+        }
+      }
+    });
+  }
+  // 视口跨过 768px 时重算一次：宽屏要保证 #filters 展开、开关隐藏
+  if (narrowF && typeof narrowF.addEventListener === 'function') {
+    narrowF.addEventListener('change', function () { render(); });
+  }
+
   $('nowSeasonBtn').addEventListener('click', goNowSeason);
 
   // ---- 离线提示：跟随 online / offline 事件，恢复后轻提示 ----
@@ -2882,7 +3036,9 @@
   });
 
   var searchTimer = null;
-  searchEl.addEventListener('input', function () {
+  // 输入法组词期间不搜（否则每敲一个拼音字母就按半成品筛一次、还把「zhongwen」写进历史）；
+  // 组词结束（compositionend）补跑一次，最终结果不会丢。
+  function runSearchInput() {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(function () {
       if (!fullReady && searchEl.value.trim()) loadFullData();
@@ -2890,6 +3046,17 @@
       render();
       renderHist();
     }, 140);
+  }
+  var searchComposing = false;
+  searchEl.addEventListener('compositionstart', function () { searchComposing = true; });
+  searchEl.addEventListener('compositionend', function () {
+    searchComposing = false;
+    runSearchInput();
+  });
+  searchEl.addEventListener('input', function (e) {
+    // isComposing 兜底：个别输入法（以及自动化测试合成的 Event）不发 composition* 事件
+    if (searchComposing || (e && e.isComposing)) return;
+    runSearchInput();
   });
 
   // 提交搜索（回车 / 失焦）时写入历史；Esc 一键清空关键词并恢复列表
@@ -4513,8 +4680,8 @@
     el.textContent = fullReady
       ? '全库 ' + DATA.length + ' 部'
       : (fullState === 'failed'
-        ? '最近一年 ' + DATA.length + ' 部 · 全库加载失败'
-        : '最近一年 ' + DATA.length + ' 部 · 全库加载中…');
+        ? '最近一年 ' + DATA.length + ' 部，全库加载失败'
+        : '最近一年 ' + DATA.length + ' 部，全库加载中…');
   }
 
   // 页脚展示数据快照时间（本地时区），让用户知道数据新鲜度

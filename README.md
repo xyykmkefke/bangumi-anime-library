@@ -2,7 +2,7 @@
 
 本地优先的番剧浏览与追番清单。内置 Bangumi 1990–2026 年季度番剧数据，无需账号、无需后端，开箱即用。
 
-当前版本：**v1.6.76**
+当前版本：**v1.6.77**
 
 在线使用：<https://xyykmkefke.github.io/bangumi-anime-library/>
 
@@ -125,6 +125,7 @@ npm run gh-push       # 经 gh api 推送 main 并创建版本标签（发布用
 
 ## 版本
 
+- v1.6.77：商业质感试点 Phase 3（视觉 P0–P2 + 体验 UX-01…32，全部落在 `styles.css` 末尾的 Phase 3 层与内联脚本）。① 对比度：`--ink-2` #5a5751→#4e4b45、`--vermilion` #b52f26→#9c251e，APCA 不足 1→0；焦点环改靛蓝 2px、offset 由 1px 改 −2px（行内标题有 13px 负外边距扩展命中区，外扩环会被相邻行盖住），反白控件另给 2px 外扩；② 原生 select 全部重绘（`appearance:none` + 自绘箭头，仍是真的 select），nativeSelect 4→0；③ 命中区改用 `padding:13px 0 / margin:-13px 0 / box-sizing:content-box`，去掉 `min-height:44px` 撑出来的 24px 空档，列表行高回落；④ 24 处 `:hover` 全部收进 `@media (hover:hover) and (pointer:fine)`，触屏不再粘假激活态；⑤ 硬编码色 1→0（遮罩走 `--scrim` + color-mix）、z-index 120 进 `--z-progress`（z 战争 1→0）、!important 10→9；⑥ 过渡只做颜色/边框，无过渡元素 250→0；⑦ 新增半调色板 `--rule-mid`/`--rule-field`/`--vermilion-deep`、字号 5 档 token `--t-1..--t-5`、间距 4 度量表、z 量表、动效两档；⑧ 体验：窄屏筛选折叠 `#filterToggle`（aria-expanded/aria-controls，折叠态是 `#filters` 的 hidden，不写 prefs，chips 折叠时仍可见）、IME 组词守卫（compositionstart/end + compositionend 补跑）、番组表 rAF 拆两帧 + 列表指纹未变跳过重排；⑨ 文案去「·」串：结果条/清除筛选/空态放宽项/相似推荐/页脚两行网格。
 - v1.6.76：窄栏与命中区收尾（Phase 1 / Phase 2 追加覆盖层，全部追加在 `styles.css` 末尾）。① 七栏窄栏（`@container schedcol ≤165px`，实测 m1024 ≈140px）标题放开 3 行、meta 从被封面挤剩的 ≈84px 挪到整栏宽一行，meta 三项（评分 · 话数 · 平台）不再整项被裁；② ≤640px 季度控件取消横向滚动改两行（版次独占第一行），r320「本季」不再被切成「本」；③ 触屏 / 窄屏标题恢复 44px 命中区、`.pager` 补 `min-width:44px`、移动端 `select` 抬到 16px（防 iOS 聚焦自动缩放），桌面细指针标题 ≥24×24。实测：默认态 m390 `lt24/lt44` 204/215 → **0/0**、r320 187/214 → **0/0**；全库检索态 d1280/m1024 `lt24` 240 → **0**；900px 细指针 `lt24` 215 → **0**；`overflowPx` 四视口仍为 0，`verify` 233/233。
 - v1.6.75：纸色改版后的移动端与空态收尾。① 全库检索在 390px 下横向溢出 234px（副标题 nowrap 撑宽整行）已修，低于 44px 的交互元素 175 → 0、小于 12px 的文本节点 427 → 0；② 列表行补横向点线、报头工具收进「更多」、缺图占位按星期 / 评分给色阶；③ 占位色阶收口为 `:root` token；④ 「我的番剧」空态补书架占位并禁用批量 / 清空。
 - v1.6.74：番组表 / 纸色改版收尾。① 数据侧补上放送星期 `w`（10438 条里 5262 条有星期，覆盖率 50.4%），打包 Noto Serif SC 子集并纳入壳缓存；② 仍被页面使用的旧组件按纸色补齐后，整段删除旧暗色 CSS 层（1377 行），顺带修掉两处被旧规则罩住的遗留：移动端搜索框此前被 `@media (max-width: 640px) { .search { display: none } }` 隐藏（它依赖已删除的 `.topbar.search-open` 开关）、批量操作栏与条目勾选框仍带旧的绝对定位；③ 「我的番剧」空态文案改为指向节目单入口（番组表与全库检索的行是只读的，原文案让用户去那两处点「＋ 加入」）；④ 验收脚本按新信息架构重写，删除 52 项对应已移除功能的断言，283 → **231/231**

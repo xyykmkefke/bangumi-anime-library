@@ -461,6 +461,9 @@ await acquireBrowserLock({ label: 'verify' });
       const btn = box.querySelector('.hdel');
       if (!btn) return 'no-del';
       const label = btn.getAttribute('aria-label');
+      // aria-label 现在带上被删的那条词（几个「×」读起来一样，读屏分不清删哪条）：
+      // 断言改为「与同组的那个 .hchip 文案对得上」——必须在点击前读，点完列表就重绘了。
+      const firstChip = box.querySelector('.hchip');
       btn.click();
       const after = box.querySelectorAll('.hchip').length;
       const stored = JSON.parse(localStorage.getItem('yuc_search_hist_v1') || '[]');
@@ -469,7 +472,7 @@ await acquireBrowserLock({ label: 'verify' });
         after === before - 1,
         stored.length === after,
         !box.hidden,
-        label === '删除这条搜索历史',
+        label === '删除搜索历史「' + (firstChip ? firstChip.textContent : '') + '」',
       ].join('|');
     })()`);
     check('搜索历史可单条删除', histDelInfo === 'true|true|true|true|true', histDelInfo);
@@ -993,7 +996,11 @@ await acquireBrowserLock({ label: 'verify' });
     await cdp.evaluate("location.hash = '#tab=season&y=2024&s=1'; true");
     await sleep(600);
     const periodRows = await cdp.evaluate("document.querySelectorAll('#schedule .row').length");
-    const periodText = await cdp.evaluate("document.getElementById('resultbar').textContent");
+    // 版次只出现在 .edition-title 里（结果条不再复述一遍季名，Phase 3 的「一个数字一个口径」）：
+    // 断言改看「版次标题 + 结果条」两处合起来，口径不变。
+    const periodText = await cdp.evaluate(
+      "((document.getElementById('editionTitle') || {}).textContent || '') + ' / ' + document.getElementById('resultbar').textContent",
+    );
     check(
       '番组表按季度渲染条目',
       periodRows > 0 && /2024 年 1 月/.test(periodText),
@@ -1011,7 +1018,11 @@ await acquireBrowserLock({ label: 'verify' });
     let restoredRows = 0;
     for (let i = 0; i < 40; i += 1) {
       try {
-        restoredRows = await cdp.evaluate("document.querySelectorAll('#schedule .row').length");
+        // 番组表现在分帧绘制：第一帧只有三栏，「.row 数量 > 0」不代表画完了。
+        // 等 #schedule[data-paint="done"]（全部帧落完、decorateRows 也跑完）再数行数。
+        restoredRows = await cdp.evaluate(
+          "document.querySelector('#schedule')?.dataset.paint === 'done' ? document.querySelectorAll('#schedule .row').length : 0",
+        );
         if (restoredRows > 0) break;
       } catch {}
       await sleep(250);
@@ -1842,7 +1853,7 @@ await acquireBrowserLock({ label: 'verify' });
     const totalAll = Number(pagingStart.split('|')[0]);
     check(
       '大结果集分批渲染首屏 240 部',
-      pagingStart === totalAll + '|240|shown|还有 ' + (totalAll - 240) + ' 部 · 显示更多',
+      pagingStart === totalAll + '|240|shown|还有 ' + (totalAll - 240) + ' 部，显示更多',
       pagingStart,
     );
 
@@ -1960,7 +1971,8 @@ await acquireBrowserLock({ label: 'verify' });
       await new Promise((r) => setTimeout(r, 400));
       const rows = [...document.querySelectorAll('#grid .row')];
       // 行内评分在 .row-num 里：「8.5 · 12话 · TV」
-      const scores = rows.map((r) => Number(((r.querySelector('.row-num') || {}).textContent || '').split('·')[0].trim()) || 0);
+      // 评分是 .row-num 里的第一个 .m-item（Phase 3 去掉了「·」串，项间改用 CSS 竖线）：不再靠分隔符切串
+      const scores = rows.map((r) => Number((((r.querySelector('.row-num .m-item') || {}).textContent) || '').trim()) || 0);
       const on = [
         btn.getAttribute('aria-pressed'),
         expectHigh > 0 && rows.length === Math.min(240, expectHigh),
@@ -2440,7 +2452,7 @@ await acquireBrowserLock({ label: 'verify' });
     })()`);
     check(
       '有筛选时显示清除筛选，一键恢复默认',
-      clearFiltersInfo === 'true|清除筛选 · 3|all|all|false|true||true|true',
+      clearFiltersInfo === 'true|清除筛选（3）|all|all|false|true||true|true',
       clearFiltersInfo,
     );
 
@@ -4842,7 +4854,7 @@ await acquireBrowserLock({ label: 'verify' });
       statProbe && statProbe.before && statProbe.after &&
       !/已看/.test(statProbe.before.label) && !/已看/.test(statProbe.after.label) &&
       statProbe.before.label === '部收藏' &&
-      statProbe.after.label === '部 · 当前筛选',
+      statProbe.after.label === '部（当前筛选）',
       JSON.stringify(statProbe && { before: statProbe.before && statProbe.before.label, after: statProbe.after && statProbe.after.label }));
 
     // ③ 幽灵记录（myMap 有、库中无）必须给出能解释原因的空态
