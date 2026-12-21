@@ -7,10 +7,20 @@
 
 ## 当前进度
 
+- [x] 2026-12-21 R4-F 收口：栏头减重（顶边归零、只留底边 1px）、页脚左对齐 + 版本行尾 + `│` 分隔、toast 2000ms / 撤销 8000ms、无结果空态对齐 sibling（verify 235/235，截图 `frontend-opt/evidence/audit-round3-20261221/r4f/`）。
 - [x] v1.6.79 设计升级 2：常显同步状态按钮 + 集数 +1 撤销/完结提示（verify 235/235）。
 - [x] v1.6.78 设计升级 1：放送周刊编辑感（gap 14 / 移动工具条 / 栏头朱红刻线，APCA 0/953）。
 - [x] v1.6.77 商业质感试点 Phase 3（视觉 P0–P2 + 体验 UX-01…32）：对比度、原生 select 重绘、命中区、hover 收进细指针媒体查询、硬编码色归零、筛选折叠、IME 组词守卫、分帧渲染。
 - [x] 2026-12-21 现代克制改版（规范 `frontend-opt/specs/modern-ux-20261221.md` §3.5）。
+
+## 2026-12-21 R4-F 收口（栏头减重 / 页脚对齐 / toast 与空态契约）
+
+- 栏头减重：`.schedule .col-head`（及 `.mgroup .col-head`）显式 `border-top: 0`，只保留 `border-bottom: 1px var(--rule-soft)`；栏头计算胶囊、朱红左刻线不变。实测七栏栏头 `borderTop 0px / borderBottom 1px`、`height 35.2px`、`top` 全等 → 不再连成 2px 重横带，栏头高度不增加。**说明**：v1.6.78「朱红刻线」一段（末段覆盖 `border-left/bottom`）已使顶边实际为 0，本次显式归零锁定意图、防止重排回潮。
+- 页脚对齐：`footer` 改 `text-align: left`，`.foot-row` `justify-content: flex-start`，与内容左缘同轴（桌面首 span 左缘 80 = 内容左缘 80；移动 14 = 14）。分隔符统一 `│`（`::before` 注入、`--ink-2`、opacity .7，替换旧 `border-left`）；版本号 `.foot-row > span[title="项目版本"]` 推至行尾（桌面右缘 1360≈footer 1380-20；移动 376≈390-14），窄屏 `scrollW = innerW` 不溢出。
+- toast 契约：普通提示 1800ms → **2000ms**，带撤销窗 5000ms → **8000ms**（与 cyber / light-novel 一致）；位置保持底部居中 + `safe-area-inset-bottom`（`.toast` 规则未动）。verify 断言「撤销条到期自动收起」由 `sleep(5400)` 改为 `sleep(8500)`（窗口 5s→8s 的必然更新）。
+- 无结果空态：结构 `<b>标题</b> + <span class="empty-text">一句说明</span> + .empty-actions（放宽候选，含条数）+ #resetFilters`，与 galgame / light-novel 逐字一致；居中（axis center）、`heightFrac 0.32` 非满屏。**未改筛选逻辑**（`emptyRecoveryActions` / `renderEmptyRecovery` 原样）。
+- 门禁：`check-csp` OK（2 内联脚本）；`check-data` 问题 0；`npm test` PASS；`doctor` 46 通过 / 2 警告（未提交 + 缺 tag，均为发布前预期）/ 0 错误；`verify` 235/235。
+- 密度硬约束未动：桌面一屏 8 条、行节距 79/77/78、缩略图 40px、meta 11–12px 全部保持（栏头 height 35.2px 不变，未引入新行高）。
 
 ## 2026-12-21 现代克制改版（规范 `frontend-opt/specs/modern-ux-20261221.md`）
 

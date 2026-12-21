@@ -1507,10 +1507,18 @@ select {
 .totop { border: 1px solid var(--rule-field); }
 #toast button { min-height: var(--hit-ctl); border: 1px solid var(--rule-field); color: var(--ink); }
 
-/* 页脚：两行网格（去掉「·」串），数据来源与快照时间各占一行 */
-footer { font-size: var(--t-1); }
-footer .foot-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px var(--sp-3); }
-footer .foot-row > span + span { padding-left: var(--sp-3); border-left: 1px solid var(--rule-soft); }
+/* 页脚：左对齐（与内容左缘同轴，对齐 light-novel），分隔符统一 │（--ink-2），版本号在行尾 */
+footer { font-size: var(--t-1); text-align: left; }
+footer .foot-row { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 2px var(--sp-2); }
+footer .foot-row > span + span::before {
+  content: '│';
+  margin-right: var(--sp-2);
+  color: var(--ink-2);
+  opacity: .7;
+}
+/* 版本号推到行尾（右缘），窄屏换行后仍靠右且不溢出 */
+footer .foot-row > span[title="项目版本"] { margin-left: auto; color: var(--ink-2); }
+footer .foot-row > span[title="项目版本"]::before { content: none; }
 
 /* ---------- ⑨ 过渡：只做颜色 / 边框（可合成属性），零布局属性 ---------- */
 
@@ -2065,6 +2073,8 @@ body.modal-open { overflow: hidden; }
 }
 .schedule .col-head,
 .mgroup .col-head {
+  /* R4-F：栏头只保留底边 1px，顶边显式归零——七栏不再连成 2px 重横带，栏头高度不变。 */
+  border-top: 0;
   border-left: 3px solid var(--vermilion);
   border-bottom: 1px solid var(--rule-soft);
 }
