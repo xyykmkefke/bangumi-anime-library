@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-L45y9qP6LdwDvVXv9hRvoNf+65iZkaqZ7myo8aQBfrY=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-68qXpz9GQYsp6i+Vqw9Fsugll/KMhqbiKCWirwAj00A=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -1849,6 +1849,20 @@
             ' aria-label="增加一话">＋</button>' +
         '</span>'
       : '';
+    // 全库检索行内的快速「＋想看」：只有 opts.quickWant 传入的列表分支（全库检索）才有。
+    // 未收藏 → 「＋想看」；已收藏（想看/在看/看完/弃番）→ 勾选态「✓」，
+    // 状态文字已由行内的 .mark 承担（不想看到「想看 想看」两遍），这里只留一个可切换的勾。
+    // 复用现有存储与写入函数（quickWant → newEntry/markDeleted/saveMine/render），不新建任何 key。
+    var quickwant = opts.quickWant
+      ? (entry
+          ? '<button class="quickwant on" type="button" data-act="quickwant" aria-pressed="true"' +
+              ' title="已收藏《' + escapeHtml(titleText) + '》（' + escapeHtml(STATUS[entry.s] || '看完') + '），点击取消"' +
+              ' aria-label="已收藏《' + escapeHtml(titleText) + '》（' + escapeHtml(STATUS[entry.s] || '看完') + '），点击取消">' +
+              '<span class="qw-glyph" aria-hidden="true">✓</span></button>'
+          : '<button class="quickwant" type="button" data-act="quickwant" aria-pressed="false"' +
+              ' title="加入想看：' + escapeHtml(titleText) + '" aria-label="加入想看《' + escapeHtml(titleText) + '》">' +
+              '<span class="qw-glyph" aria-hidden="true">＋</span><span class="qw-label">想看</span></button>')
+      : '';
     var selecting = !!opts.select;
     var selected = selecting && bulkSel[id];
     var tools = opts.tools
@@ -1874,6 +1888,7 @@
         '<span class="row-meta" title="' + escapeHtml(nums) + '"><span class="row-num">' + metaHtml + '</span>' + mark + '</span>' +
       '</span>' +
       tools +
+      quickwant +
     '</div>';
   }
 
@@ -2228,10 +2243,24 @@
     for (var cli = 0; cli < rowLinks.length; cli += 1) {
       rowLinks[cli].tabIndex = cli === 0 ? 0 : -1;
     }
+    // 行内「＋想看」随行链接一起走 roving tabindex：只有当前可 Tab 的那一行，其 chip 才进 Tab 序列。
+    // 全库检索 240 行，若每个 chip 默认可 Tab 会凭空多出 240 个 Tab 停靠点；
+    // 其余行的 chip 用方向键移到该行后再 Tab 进入（与 .row-link 的方向键导航一致）。
+    syncQuickTabs(root);
     var firstImgs = root.querySelectorAll('.thumb img');
     for (var bi = 0; bi < firstImgs.length && bi < 5; bi += 1) {
       firstImgs[bi].setAttribute('loading', 'eager');
       firstImgs[bi].setAttribute('fetchpriority', 'high');
+    }
+  }
+
+  // 让每行的 .quickwant 的 tabIndex 跟随同一行 .row-link 的 tabIndex（0 才可 Tab）。
+  function syncQuickTabs(root) {
+    var chips = root.querySelectorAll('.quickwant');
+    for (var i = 0; i < chips.length; i += 1) {
+      var row = chips[i].closest('.row');
+      var link = row ? row.querySelector('.row-link') : null;
+      chips[i].tabIndex = link && link.tabIndex === 0 ? 0 : -1;
     }
   }
 
@@ -2417,7 +2446,8 @@
       gridEl.setAttribute('aria-busy', 'false');
     } else {
       var shown = list.slice(0, state.limit || PAGE_SIZE);
-      syncCards(shown.map(function (x) { return rowHtml(x); }).join(''));
+      // quickWant：全库检索的行内「＋想看」快速动作（本季番组表 / 我的番剧不传，保持只读/原工具条）
+      syncCards(shown.map(function (x) { return rowHtml(x, { quickWant: true }); }).join(''));
       gridEl.setAttribute('aria-busy', 'false');
       updateLoadMore(list.length, shown.length, true);
     }
@@ -2728,6 +2758,46 @@
   // 再删一次（界面先显示「已恢复」，随后无声消失，进度与状态一起丢）。
   function restoredEntry(entry) {
     return { s: entry.s, t: entry.t, ep: entry.ep, u: Date.now() };
+  }
+
+  // 全库检索行内的快速「＋想看」：未收藏 → 加入「想看」；已收藏 → 取消（移出）。
+  // 只复用既有存储与写入函数，不新建 key；两个方向都带撤销（toast 的 8000ms 撤销窗）。
+  function quickWant(id) {
+    var item = byId.get(id);
+    if (!item) return;
+    var name = item.cn || item.n;
+    if (myMap[id]) {
+      var prev = myMap[id];
+      delete myMap[id];
+      markDeleted(id);
+      saveMine();
+      render();
+      toast('已取消收藏：' + name, {
+        label: '撤销',
+        fn: function () {
+          myMap[id] = restoredEntry(prev);
+          clearDeleted(id);
+          saveMine();
+          render();
+          toast('已恢复：' + name);
+        }
+      });
+    } else {
+      myMap[id] = newEntry('want');
+      clearDeleted(id);
+      saveMine();
+      render();
+      toast('已加入想看：' + name, {
+        label: '撤销',
+        fn: function () {
+          delete myMap[id];
+          markDeleted(id);
+          saveMine();
+          render();
+          toast('已取消：' + name);
+        }
+      });
+    }
   }
 
   // 卡片直接加入 / 移出，不打开详情
@@ -3249,6 +3319,7 @@
       // 记下位置：行被移出列表时，退到「同一位置」那一行，而不是回到页首
       var actIndex = [].indexOf.call(listRoot.querySelectorAll('.row'), actRow);
       if (kind === 'toggle') toggleMine(actId);
+      else if (kind === 'quickwant') quickWant(actId);
       else if (kind === 'epplus') changeEp(actId, 1);
       else if (kind === 'epminus') changeEp(actId, -1);
       else if (kind === 'select') {
@@ -3328,6 +3399,8 @@
     if (!target || target === link) return;
     listRoot.querySelectorAll('.row-link').forEach(function (x) { x.tabIndex = -1; });
     target.tabIndex = 0;
+    // 焦点移到新行后，同步该行 chip 的 Tab 可达性（其余行的 chip 退到 -1）
+    syncQuickTabs(listRoot);
     target.focus();
   });
 

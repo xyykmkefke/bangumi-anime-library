@@ -7,11 +7,22 @@
 
 ## 当前进度
 
+- [x] 2026-12-21 R5-B 收口：全库检索（`#grid`）行内快速「＋想看」三态 chip（未收藏「＋想看」/已收藏朱红勾选可取消，点击带 toast + 8000ms 撤销）；本季七栏番组表与「我的番剧」不受影响（verify 235/235，截图 `frontend-opt/evidence/audit-round3-20261221/r5b/`）。
 - [x] 2026-12-21 R4-F 收口：栏头减重（顶边归零、只留底边 1px）、页脚左对齐 + 版本行尾 + `│` 分隔、toast 2000ms / 撤销 8000ms、无结果空态对齐 sibling（verify 235/235，截图 `frontend-opt/evidence/audit-round3-20261221/r4f/`）。
 - [x] v1.6.79 设计升级 2：常显同步状态按钮 + 集数 +1 撤销/完结提示（verify 235/235）。
 - [x] v1.6.78 设计升级 1：放送周刊编辑感（gap 14 / 移动工具条 / 栏头朱红刻线，APCA 0/953）。
 - [x] v1.6.77 商业质感试点 Phase 3（视觉 P0–P2 + 体验 UX-01…32）：对比度、原生 select 重绘、命中区、hover 收进细指针媒体查询、硬编码色归零、筛选折叠、IME 组词守卫、分帧渲染。
 - [x] 2026-12-21 现代克制改版（规范 `frontend-opt/specs/modern-ux-20261221.md` §3.5）。
+
+## 2026-12-21 R5-B 收口（全库检索行内快速「＋想看」）
+
+- 范围：只给 **全库检索视图（`#grid` 的 all 分支）** 的行加行内 chip（`rowHtml(x, {quickWant:true})`）；本季七栏番组表（`#schedule`，`axis:'w'`）与「我的番剧」（`tools:true`）**不传**，两处完全不动。
+- 位置与三态：chip 是 `.row` 最后一个 flex 子项（封面 → `.row-main`[标题/点线/meta] → chip）。**未收藏** = 「＋想看」（`＋` + 想看）；**已收藏**（想看/在看/看完/弃番）= 朱红圆勾 `✓`（状态文字由既有的 `.mark` 承担，避免「想看 想看」重复），点击可取消。未挤断标题：标题仍走 `.row-title` 的 `line-clamp` 截断。
+- 存储复用：`quickWant(id)` 只用既有 `newEntry` / `markDeleted` / `clearDeleted` / `restoredEntry` / `saveMine` / `render`，**不新建任何 key**；加入/取消两个方向都走 `toast` 的撤销按钮（8000ms 窗，撤销即反向操作，含墓碑成对写入）。点击走既有 `listRoot` 事件代理（`data-act="quickwant"`），不触发开详情。
+- 命中区：桌面 64×24（`--hit-desk`，≥24×24）；触屏/≤768 抬到 70×44（`--hit-touch`，≥44×44）。键盘：`<button>` 原生 Enter/Space 激活；chip 走与 `.row-link` 一致的 roving tabindex（`decorateRows`/方向键同步），全库 240 行不会多出 240 个 Tab 停靠点，`:focus-visible` 用全站 `2px accent` 外描边。
+- 对比度（`npm run audit` 纸色主题 123 组去重组合全过，0 不达标）：未收藏文字 `--ink` 15.4:1、描边 `--rule-field` 3.12:1（非文本≥3）；已收藏 `--vermilion` 文字/描边 6.90:1、浅朱底 `--vermilion` 6.07:1。新增颜色全部走既有 token / `color-mix(var(--…))`，硬编码色 0。
+- 密度：**本季七栏未受影响**——`#schedule` 零 chip、行节距实测恒为 79（桌面），一屏 8 条结构不变。全库列表行高可略增：390/320 下长标题行的 chip 靠 `margin-left:auto` 折到本行右端（标题保留整行宽度），短标题行 chip 内联右置；实测 390/320 `scrollWidth == innerWidth`（无横向溢出）、`clipped 0`（无「露半截字」）、标题与 meta 均无重叠。
+- 门禁：`check-csp`（`--write` 同步哈希后 OK，2 内联脚本）；`check-data` 问题 0；`npm test` PASS；`doctor` 46 通过 / 2 警告（未提交 + 缺 tag，发布前预期）/ 0 错误；`verify` **235/235**；`audit` 123/123 组合通过。截图与实测 JSON：`frontend-opt/evidence/audit-round3-20261221/r5b/`（`d1440-all-list` / `d1440-after-click-toast` / `m390-all-list` / `m320-all-list` / `d1440-season-unchanged`）。
 
 ## 2026-12-21 R4-F 收口（栏头减重 / 页脚对齐 / toast 与空态契约）
 

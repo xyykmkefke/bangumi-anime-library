@@ -2094,3 +2094,61 @@ body.modal-open { overflow: hidden; }
     scroll-behavior: auto !important;
   }
 }
+
+/* ===== R5-B：全库检索行内快速「＋想看」（只加在 #grid，七栏番组表 / 我的番剧不受影响）=====
+   位置：.row 的最后一个 flex 子项，紧跟 .row-main 之后（封面 → 标题/meta → chip）。
+   不挤断标题：标题仍走 .row-title 的 line-clamp 截断，chip 只吃右侧一小块；
+   390/320 下若放不下，chip 靠 margin-left:auto 折到本行右端，不压 meta、不溢出。
+   颜色一律走既有词元（--ink / --rule-field / --vermilion），不新增硬编码色值。
+   对比度：文字 --ink 对纸 >4.5:1；描边 --rule-field 对纸 ≈3.1:1（非文本 ≥3:1）；
+   已收藏态文字/描边 --vermilion 对纸 ≈6.9:1。 */
+.row .quickwant {
+  flex: 0 0 auto;
+  align-self: center;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: var(--hit-desk);        /* 桌面 ≥24×24 */
+  padding: 0 9px;
+  border: 1px solid var(--rule-field);
+  border-radius: var(--r-pill);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--t-1);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.row .quickwant .qw-glyph { font-size: 14px; line-height: 1; }
+.row .quickwant .qw-label { letter-spacing: 0.02em; }
+/* 已收藏：勾选态，朱红描边 + 浅朱红底；文字即 ✓（可点击取消） */
+.row .quickwant.on {
+  color: var(--vermilion);
+  border-color: var(--vermilion);
+  background: color-mix(in srgb, var(--vermilion) 8%, var(--paper));
+  font-weight: 600;
+}
+@media (hover: hover) and (pointer: fine) {
+  .row .quickwant:hover {
+    border-color: var(--ink-2);
+    background: var(--hover-bg);
+    color: var(--ink);
+  }
+  .row .quickwant.on:hover {
+    border-color: var(--vermilion-deep);
+    color: var(--vermilion-deep);
+    background: color-mix(in srgb, var(--vermilion) 14%, var(--paper));
+  }
+}
+/* 触屏 / 窄屏：命中区抬到 ≥44×44（与全站控件同一道底线） */
+@media (pointer: coarse), (max-width: 768px) {
+  .row .quickwant {
+    min-height: var(--hit-touch);
+    min-width: var(--hit-touch);
+    padding: 0 12px;
+  }
+}
+
