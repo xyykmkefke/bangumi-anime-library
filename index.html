@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-cxgcv0sk7K/azqKVISO9nsPE+SaQLro7WfbOkuI2aUc=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-181Q/OD6fMYfb2bYZtBY12WEwpooDxiZIGQ/lt38tGQ=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -113,6 +113,7 @@
         <div class="search">
           <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
           <input id="search" type="search" placeholder="搜索番名或拼音首字母（空格分隔，-词 排除）" autocomplete="off" aria-label="搜索番名" title="搜索番名或拼音首字母；空格分隔多个词，-词 表示排除">
+          <button class="search-clear" id="searchClear" type="button" aria-label="清除搜索" title="清除搜索" hidden>×</button>
           <div class="searchhist" id="searchHist" hidden></div>
         </div>
         <!-- 窄屏（≤768px）筛选默认折叠：四个 select + 五个勾选会把首屏吃光。
@@ -419,6 +420,11 @@
   var $ = function (id) { return document.getElementById(id); };
   var searchEl = $('search');
   var gridEl = $('grid');
+  // 搜索框有值才显示清除按钮（T5）：只切 hidden，不重建节点
+  function syncSearchClear() {
+    var btn = $('searchClear');
+    if (btn) btn.hidden = searchEl.value === '';
+  }
   // 条目区：番组表七栏与列表都挂在这一个容器里，行内事件只绑一次
   var listRoot = document.querySelector('.page-main');
   // 节目单栏收起时正文占满整幅：不用 :has()，老版本 Chromium 不认
@@ -1023,6 +1029,7 @@
   // 把 state 同步回所有控件，避免从 hash 恢复后控件与结果不一致
   function syncControls() {
     searchEl.value = state.q;
+    syncSearchClear();
     $('platform').value = state.platform;
     $('region').value = state.region;
     $('genre').value = state.genre;
@@ -2259,7 +2266,18 @@
     return state.year + ' 年 ' + state.season + ' 月' + (names[state.season] || '');
   }
 
+  // 视图 / 筛选结果变更的 140ms 淡入（T12）：只加一个 class，动画结束自摘，不改 DOM 与焦点
+  function pulseList(el) {
+    if (!el || !el.classList) return;
+    el.classList.remove('view-enter');
+    void el.offsetWidth;
+    el.classList.add('view-enter');
+    if (el._viewEnterTimer) clearTimeout(el._viewEnterTimer);
+    el._viewEnterTimer = setTimeout(function () { el.classList.remove('view-enter'); }, 260);
+  }
+
   function render() {
+    syncSearchClear();
     // 番组表的版次必须是具体的年 + 季：hash 里的 y=all / s=all 在这一页没有意义，
     // 直接落成空版面会让人以为「这一季没有番」。收敛到当前季度。
     if (state.tab === 'season' && (state.year === 'all' || state.season === 'all')) {
@@ -2270,7 +2288,8 @@
     // 「显示更多」展开的条数：只有筛选条件真正变化才收回第一批，否则任何一次重渲染都会把列表缩回去
     var listKey = [state.tab, state.year, state.season, state.platform, state.region, state.genre, state.sort,
       state.status, state.onlyMine, state.highScore, state.hideMine, state.q, state.bulk ? 1 : 0].join('|');
-    if (listKey !== lastListKey) {
+    var listChanged = listKey !== lastListKey;
+    if (listChanged) {
       lastListKey = listKey;
       state.limit = PAGE_SIZE;
     }
@@ -2423,6 +2442,10 @@
       } else {
         emptyEl.innerHTML = '<b>数据还在生成中</b><span class="empty-text">请稍后刷新页面</span>';
       }
+    }
+    if (listChanged && list.length &&
+      !(typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+      pulseList(isSeason ? $('schedule') : gridEl);
     }
     writeHash();
     savePrefs();
@@ -3051,11 +3074,13 @@
   searchEl.addEventListener('compositionstart', function () { searchComposing = true; });
   searchEl.addEventListener('compositionend', function () {
     searchComposing = false;
+    syncSearchClear();
     runSearchInput();
   });
   searchEl.addEventListener('input', function (e) {
     // isComposing 兜底：个别输入法（以及自动化测试合成的 Event）不发 composition* 事件
     if (searchComposing || (e && e.isComposing)) return;
+    syncSearchClear();
     runSearchInput();
   });
 
@@ -3081,6 +3106,13 @@
       state.q = '';
       render();
       renderHist();
+      searchEl.blur();
+      return;
+    }
+    if (e.key === 'Escape' && histBox && !histBox.hidden) {
+      // 空值 + 历史面板展开：Esc 收起面板并失焦，键盘用户不必再点一下页面
+      e.preventDefault();
+      histBox.hidden = true;
       searchEl.blur();
       return;
     }
@@ -3130,6 +3162,16 @@
     var chip = e.target.closest('.hchip');
     if (!chip) return;
     applyHistQuery(chip.dataset.q);
+  });
+
+  // 搜索框内的清除按钮（T5）：清空关键词、恢复列表、焦点留在输入框
+  $('searchClear').addEventListener('click', function () {
+    searchEl.value = '';
+    state.q = '';
+    syncSearchClear();
+    render();
+    renderHist();
+    searchEl.focus();
   });
 
   // 点击页面其他位置时收起历史面板
@@ -3340,15 +3382,24 @@
     });
   }
 
+  // 弹窗锁背景滚动（T4）：help / settings / sync 任一打开时给 body 加 modal-open；
+  // 节目单是版面抽屉，按既有约定不锁背景、不设焦点陷阱（验收「Esc 收起并归还焦点（不锁背景）」）。
+  function syncModalLock() {
+    var open = !$('help').hidden || !$('settingsModal').hidden || !$('syncModal').hidden;
+    document.body.classList.toggle('modal-open', open);
+  }
+
   function openSettings() {
     syncSettingsUI();
     $('settingsModal').hidden = false;
+    syncModalLock();
     var first = $('settingsModal').querySelector('button');
     if (first) first.focus();
   }
 
   function closeSettings() {
     $('settingsModal').hidden = true;
+    syncModalLock();
     var btn = $('toolbar').querySelector('[data-tool="settings"]');
     if (btn) btn.focus();
   }
@@ -3449,14 +3500,17 @@
 
   $('helpBtn').addEventListener('click', function () {
     $('help').hidden = false;
+    syncModalLock();
     $('helpClose').focus();
   });
   $('helpClose').addEventListener('click', function () {
     $('help').hidden = true;
+    syncModalLock();
     revealTool($('helpBtn'));
   });
   document.querySelector('.help-mask').addEventListener('click', function () {
     $('help').hidden = true;
+    syncModalLock();
     revealTool($('helpBtn'));
   });
 
@@ -3511,6 +3565,7 @@
       if (e.key === 'Escape' || e.key === '?') {
         e.preventDefault();
         $('help').hidden = true;
+        syncModalLock();
         revealTool($('helpBtn'));
       } else if (e.key === 'Tab') {
         trapModalTab($('help'), e);
@@ -3535,6 +3590,7 @@
     if (e.key === '?' && !typing) {
       e.preventDefault();
       $('help').hidden = false;
+      syncModalLock();
       $('helpClose').focus();
       return;
     }
@@ -4130,11 +4186,13 @@
     else if (cfg.lastSync) setSyncStatus('上次同步 ' + fmtTime(cfg.lastSync), 'ok');
     else setSyncStatus(cfg.token ? '尚未同步' : '未配置', '');
     $('syncModal').hidden = false;
+    syncModalLock();
     setTimeout(function () { $('gistToken').focus(); }, 0);
   }
 
   function closeSync() {
     $('syncModal').hidden = true;
+    syncModalLock();
     // 回到实际可见的入口：报头工具栏的「云同步」
     var btn = $('toolbar').querySelector('[data-tool="sync"]');
     if (btn) btn.focus();
@@ -4653,6 +4711,14 @@
   // 回到顶部：滚动超过一屏后出现，点击平滑回顶
   var toTopEl = $('toTop');
   var toTopTick = false;
+  var headEl = document.querySelector('header');
+  // 吸顶报头滚过 8px 后加细分隔 + 极浅阴影（T6）；只在桌面/平板吸顶区间可见
+  function syncHeaderScroll() {
+    if (!headEl) return;
+    var scrolled = window.scrollY > 8;
+    if (scrolled === headEl.classList.contains('is-scrolled')) return;
+    headEl.classList.toggle('is-scrolled', scrolled);
+  }
   function syncToTop() {
     var show = window.scrollY > 600;
     if (show === !toTopEl.hidden) return;
@@ -4664,12 +4730,14 @@
     window.requestAnimationFrame(function () {
       toTopTick = false;
       syncToTop();
+      syncHeaderScroll();
     });
   }, { passive: true });
   toTopEl.addEventListener('click', function () {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });
   syncToTop();
+  syncHeaderScroll();
 
   function updateDataHint() {
     var el = $('dataHint');

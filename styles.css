@@ -71,12 +71,11 @@
     --st-drop: var(--ink-2);
   }
 
-  /* 零圆角、无阴影、无毛玻璃、无渐变、无过渡：全站生效 */
+  /* 2026-12-21 现代克制改版：圆角 / 阴影 / 过渡的全局清零已放开（见文件末尾同名追加层），
+     这里只保留对装饰性背景图的清零（纸纹 / 渐变 / 扫描线一类）。占位纸纹由下方
+     `.row .thumb::before` / `.detail-cover::before` 以更高特异性 + 同等 !important 启用，
+     封面是真实 `<img>` 节点，不受 background-image 规则影响。 */
   *, *::before, *::after {
-    border-radius: 0 !important;
-    box-shadow: none !important;
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
     background-image: none !important;
   }
   /* 注：全局禁用 transition 已放开，仅保留宪章 §6 的三种动效（见文件末尾 @keyframes 与相关规则），
@@ -1640,4 +1639,394 @@ a, button, input, select, summary, .row, .chip, .hchip, .ctool, .selbox, .filter
   border-bottom: 13px solid transparent;
   margin: -13px 0;
   box-sizing: content-box;
+}
+
+/* ===== 2026-12-21 现代克制改版（克制高级 · 现代交互基线 T1–T12）=====
+   方向：暖纸保留、衬线刊名保留、七栏放送表与 77/79px 行节距保留；把「重黑线 + 直角 + 零层次」
+   换成「浅线 + 轻圆角 + 极浅阴影 + 140ms 过渡」。全部规则追加在文件末尾，靠源顺序覆盖旧层；
+   行标题的 padding / border / margin 命中区（上一块）不动，行高与一屏条数不回归。
+   颜色一律走既有词元或 color-mix(var(--…))，不新增硬编码色值。 */
+
+/* ---------- ① 词元：动效 / 圆角 / 浅线 / 浅阴影 ---------- */
+:root {
+  --ease: cubic-bezier(.2, 0, 0, 1);
+  --dur-1: 140ms;
+  --dur-2: 220ms;
+
+  --r-cover: 5px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
+  --r-panel: 12px;
+  --r-pill: 999px;
+
+  /* 线色降噪：旧层大量 `2px solid var(--rule)` 随 --rule 一起退到 soft 级，重黑线不再出现 */
+  --rule: var(--rule-soft);
+  --hover-bg: color-mix(in srgb, var(--ink) 6%, var(--paper));
+  --hover-bg-strong: color-mix(in srgb, var(--ink) 9%, var(--paper));
+  --shadow-1: 0 1px 2px color-mix(in srgb, var(--ink) 7%, transparent);
+  --shadow-2: 0 1px 2px color-mix(in srgb, var(--ink) 5%, transparent),
+              0 12px 28px -14px color-mix(in srgb, var(--ink) 18%, transparent);
+  --shadow-drawer: -10px 0 30px -14px color-mix(in srgb, var(--ink) 22%, transparent);
+
+  /* toast 抬到节目单之上、弹窗之下：详情里点「加入/移出」时提示不被节目单压住 */
+  --z-toast: 75;
+}
+
+html { -webkit-tap-highlight-color: transparent; scrollbar-color: var(--rule-soft) transparent; }
+::selection { background: color-mix(in srgb, var(--vermilion) 20%, transparent); color: var(--ink); }
+body { background: var(--paper); }
+
+/* ---------- ② 焦点：统一 accent、全站外扩 2px；行内标题保留内描边（负外边距扩展区会被邻行盖住） ---------- */
+:focus-visible { outline: 2px solid var(--accent) !important; outline-offset: 2px; }
+.row-link:focus-visible { outline-offset: -2px; }
+
+/* ---------- ③ 报头：细分隔线 + 滚动后极浅阴影（T6） ---------- */
+header {
+  border-bottom: 1px solid var(--rule-soft);
+  transition: box-shadow var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease);
+}
+header.is-scrolled {
+  box-shadow: 0 6px 18px -12px color-mix(in srgb, var(--ink) 26%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--ink) 10%, var(--paper));
+}
+.masthead-name { letter-spacing: 0; }
+.navitem { border-radius: var(--r-sm) var(--r-sm) 0 0; }
+.navitem[aria-pressed="true"] { border-bottom-color: var(--vermilion); }
+.more-sum { border-radius: var(--r-sm); }
+
+/* ---------- ④ 筛选条收敛：桌面搜索与筛选同一行；窄屏仍是「搜索行 + 筛选开关行」两行 ---------- */
+.searchbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 0 6px;
+}
+.search { flex: 1 1 300px; min-width: 220px; max-width: 440px; }
+.filters {
+  flex: 1 1 auto;
+  padding: 0;
+  gap: 8px;
+  justify-content: flex-start;
+}
+.chips { flex: 1 0 100%; padding: 0 0 10px; margin-top: 2px; }
+.filter-toggle { margin-top: 0; border-radius: var(--r-md); }
+
+/* ---------- ⑤ 表单控件与按钮：统一圆角 8、低噪音边线、四态 ---------- */
+.btn, .pager, .check, select, .search input, .sync-input, .hchip, .chip,
+.row .ctool, .row .cprog button, .row .cprog .epin, .status-opts button,
+.detail-nav .btn, .totop, .sim-card, .help-panel kbd, .offlinebar .offline-retry,
+#toast button, .skip-link, .bulkbar .btn {
+  border-radius: var(--r-md);
+}
+.seg { border-radius: var(--r-md); overflow: hidden; }
+.seg button { border-radius: 0; }
+.hitem { border-radius: var(--r-md); overflow: hidden; }
+.hitem .hchip { border-radius: 0; }
+.row .selbox { border-radius: var(--r-sm); }
+.program-kicker { border-radius: var(--r-pill); padding: 2px 9px; letter-spacing: var(--ls-label); }
+.totop { border-radius: var(--r-pill); }
+
+.btn, .pager, .check, select, .hchip, .chip, .row .ctool, .row .cprog button, .row .cprog .epin,
+.status-opts button, .seg button, .sim-card, .detail-nav .btn, .offlinebar .offline-retry,
+#toast button, .totop, .skip-link {
+  transition: color var(--dur-1) var(--ease), background-color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease),
+    transform var(--dur-1) var(--ease), opacity var(--dur-1) var(--ease);
+}
+.btn, .pager, .check, select, .sim-card, .row .ctool, .status-opts button, .offlinebar .offline-retry {
+  background-color: var(--paper);
+}
+
+/* 筛选勾选：选中态从「整块反白」收敛为「浅朱红底 + 朱红边」，减少首屏黑块 */
+.check[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--vermilion) 9%, var(--paper));
+  border-color: var(--vermilion);
+  color: var(--vermilion-deep);
+  font-weight: 600;
+}
+.chip { background: var(--paper); border-color: var(--rule-soft); }
+.chip b { color: var(--ink-2); }
+.chip button { border-radius: var(--r-pill); }
+
+/* 搜索清除按钮（T5）：有值才出现，绝对定位在输入框右侧。
+   原生 type=search 的取消按钮用 appearance:none 去掉，避免和自绘的 × 并排出现两个 */
+.search input::-webkit-search-cancel-button,
+.search input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
+.search input { padding-right: 42px; }
+.search-clear {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color var(--dur-1) var(--ease), background-color var(--dur-1) var(--ease),
+    transform var(--dur-1) var(--ease);
+}
+.search-clear:active { transform: translateY(-50%) scale(.92); }
+
+/* ---------- ⑥ 七栏放送表：去列间竖线 → 7 张轻卡；栏头改圆角浅底块；行 hover 抬升 ---------- */
+.schedule { gap: 8px; }
+.schedule .col {
+  background: var(--paper);
+  border: 1px solid var(--rule-soft);
+  border-left: 1px solid var(--rule-soft);
+  border-right: 1px solid var(--rule-soft);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+}
+.schedule .col.unset { border-top: 1px solid var(--rule-soft); }
+.schedule .col-head,
+.mgroup .col-head {
+  margin: 6px 6px 8px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: var(--paper-2);
+  color: var(--ink);
+  font-size: var(--t-4);
+  line-height: var(--lh-tight);
+  align-items: center;
+}
+.schedule .col.unset .col-head { font-size: var(--t-3); }
+.schedule .col-head .n,
+.mgroup .col-head .n {
+  min-width: 1.7em;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--ink);
+  color: var(--paper);
+  font-size: var(--t-1);
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: center;
+}
+.schedule .col.unset .col-head .n { border-radius: var(--r-pill); }
+
+/* 行：圆角 8、浅分隔线、hover 浅底 + 极浅阴影 + 抬 1px（只在细指针 hover 生效，见 ⑩） */
+.row {
+  border-radius: var(--r-md);
+  border-bottom-color: var(--rule-soft);
+  transition: background-color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease),
+    box-shadow var(--dur-1) var(--ease), transform var(--dur-1) var(--ease);
+}
+.row:active { background-color: var(--hover-bg); }
+.row.selected { background: var(--paper-2); }
+.row.selected::before { border-radius: var(--r-md) 0 0 var(--r-md); }
+.row .thumb { border-radius: var(--r-cover); }
+.detail-cover { border-radius: var(--r-cover); }
+
+/* 我的番剧：每个状态组是一张浅卡；所有列表行共用圆角 hover */
+.mgroup {
+  border: 1px solid var(--rule-soft);
+  border-bottom: 1px solid var(--rule-soft);
+  border-radius: var(--r-lg);
+  background: var(--paper);
+  margin-bottom: 14px;
+  overflow: hidden;
+}
+.mgroup .col-head { margin: 6px 6px 4px; }
+
+/* 结果条 / 工具条分隔线退到 soft 级 */
+.minebar, .bulkbar { border-bottom-color: var(--rule-soft); }
+.resultbar { min-height: 20px; }
+
+/* ---------- ⑦ 列表 / 详情 / 菜单 / 弹层：圆角 + 淡入 ---------- */
+.sim-card {
+  background: var(--paper);
+  border-color: var(--rule-soft);
+  transition: color var(--dur-1) var(--ease), background-color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease),
+    transform var(--dur-1) var(--ease);
+}
+.program {
+  border-left: 0;
+  border-radius: var(--r-panel) 0 0 var(--r-panel);
+  box-shadow: var(--shadow-drawer);
+}
+.more-panel {
+  border: 1px solid var(--rule-soft);
+  border-top-width: 1px;
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-2);
+  padding: 10px 12px;
+}
+.searchhist {
+  top: 46px;
+  border: 1px solid var(--rule-soft);
+  border-top-width: 1px;
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-2);
+  padding: 10px;
+}
+.help-panel {
+  border: 1px solid var(--rule-soft);
+  border-top: 1px solid var(--rule-soft);
+  border-radius: var(--r-panel);
+  box-shadow: var(--shadow-2);
+  background: var(--paper);
+}
+.help-mask { background: color-mix(in srgb, var(--scrim) 38%, transparent); }
+.help-panel kbd { border-radius: var(--r-sm); border-color: var(--rule-soft); background: var(--paper-2); }
+.notice, .offlinebar { border: 1px solid var(--rule-soft); border-radius: var(--r-lg); background: var(--paper-2); }
+.similar-head { color: var(--ink-2); }
+.empty {
+  min-height: 0;
+  padding: 44px 20px 56px;
+}
+.empty b { letter-spacing: 0; }
+
+/* 弹层 / 抽屉 / 菜单进入动画（T4 / T12） */
+@keyframes overlay-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes panel-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes drawer-in { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
+@keyframes menu-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@keyframes list-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+
+.help:not([hidden]) .help-mask { animation: overlay-in var(--dur-2) var(--ease); }
+.help:not([hidden]) .help-panel { animation: panel-in var(--dur-2) var(--ease); }
+.program:not([hidden]) { animation: drawer-in var(--dur-2) var(--ease); }
+.more[open] > .more-panel { animation: menu-in var(--dur-1) var(--ease); }
+.searchhist:not([hidden]) { animation: menu-in var(--dur-1) var(--ease); }
+.view-enter { animation: list-in var(--dur-1) var(--ease); }
+
+/* 弹窗锁背景滚动（节目单是版面抽屉，按既有约定不锁、不设焦点陷阱） */
+body.modal-open { overflow: hidden; }
+
+/* ---------- ⑧ Toast：居中浮动短提示，约 2s 消失，不遮主操作（T11） ---------- */
+.toast {
+  left: 50%;
+  right: auto;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  width: max-content;
+  max-width: min(92vw, 560px);
+  padding: 10px 16px;
+  border: 1px solid var(--rule-soft);
+  border-radius: var(--r-panel);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow-2);
+  font-size: var(--t-2);
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 8px);
+  transition: opacity var(--dur-1) var(--ease), transform var(--dur-1) var(--ease);
+}
+.toast.show { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+#toast button {
+  margin-left: 10px;
+  border-color: var(--rule-field);
+  background: transparent;
+  color: var(--ink);
+}
+
+/* ---------- ⑨ 四态：active 统一按压；hover 全部收在细指针媒体查询里 ---------- */
+.btn:active:not(:disabled), .pager:active:not(:disabled), .check:active, .seg button:active,
+.status-opts button:active, .filter-toggle:active, .tool:active, .more-sum:active,
+.chip button:active, .hchip:active, .hclear:active, .hdel:active, .navitem:active,
+.sim-card:active, .offlinebar .offline-retry:active, #toast button:active, .totop:active,
+.skip-link:active, .detail-nav .btn:active, .row .cprog button:active:not(:disabled),
+.row .ctool:active, .row .selbox:active {
+  transform: scale(.98);
+}
+.totop:active { transform: scale(.96); }
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover:not(:disabled) { background-color: var(--hover-bg); border-color: var(--ink-2); color: var(--ink); }
+  .btn.primary:hover:not(:disabled) { background-color: var(--vermilion-deep); border-color: var(--vermilion-deep); color: var(--paper); }
+  .btn.on:hover:not(:disabled) { background-color: var(--ink); border-color: var(--ink); color: var(--paper); }
+  .btn.danger:hover:not(:disabled) { border-color: var(--vermilion); color: var(--vermilion); background-color: color-mix(in srgb, var(--vermilion) 7%, var(--paper)); }
+  .pager:hover:not(:disabled) { border-color: var(--ink-2); background-color: var(--hover-bg); }
+  .check:hover { border-color: var(--rule-field); color: var(--ink); background-color: var(--hover-bg); }
+  .check[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--vermilion) 14%, var(--paper)); color: var(--vermilion-deep); border-color: var(--vermilion); }
+  .chip:hover { border-color: var(--rule-field); background-color: var(--hover-bg); }
+  .chip button:hover { color: var(--vermilion); background: color-mix(in srgb, var(--vermilion) 10%, transparent); }
+  .row:hover {
+    background-color: var(--hover-bg);
+    box-shadow: var(--shadow-1);
+    transform: translateY(-1px);
+    z-index: 1;
+  }
+  .row.selected:hover { background-color: var(--paper-2); }
+  .sim-card:hover { border-color: var(--rule-field); background-color: var(--hover-bg); box-shadow: var(--shadow-1); transform: translateY(-1px); }
+  .row .ctool:hover { background-color: var(--hover-bg); }
+  .row .cprog button:hover:not(:disabled) { background-color: var(--hover-bg); }
+  .seg button:hover { background-color: var(--hover-bg); }
+  .seg button.active:hover { background: var(--ink); color: var(--paper); }
+  .status-opts button:hover { border-color: var(--ink-2); background-color: var(--hover-bg); }
+  .status-opts button.active:hover { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  .search input:hover, select:hover, .sync-input:hover { border-color: var(--rule-field); }
+  .search input:hover { border-color: var(--ink-2); }
+  .search-clear:hover { background: var(--hover-bg-strong); color: var(--ink); }
+  .hchip:hover { border-color: var(--rule-field); background-color: var(--hover-bg); }
+  .hitem .hchip:hover { border-color: transparent; background-color: transparent; }
+  .hclear:hover, .hdel:hover { color: var(--ink); background-color: var(--hover-bg); }
+  .tool:hover, .more-sum:hover { color: var(--ink); background-color: var(--hover-bg); }
+  .more[open] > .more-sum { background-color: var(--hover-bg); }
+  .more-panel .tool:hover { color: var(--vermilion-deep); background-color: var(--hover-bg); }
+  .navitem:hover { color: var(--vermilion-deep); }
+  .navitem[aria-pressed="true"]:hover { color: var(--vermilion); }
+  .detail-meta .chipjump:hover { color: var(--vermilion-deep); }
+  .detail-meta .chipbtn:hover { border-color: var(--rule-field); }
+  .totop:hover { background-color: var(--hover-bg-strong); }
+  .offlinebar .offline-retry:hover { border-color: var(--ink-2); background-color: var(--paper); }
+  .skip-link:hover { border-color: var(--ink-2); }
+  #toast button:hover { background-color: var(--hover-bg); color: var(--ink); border-color: var(--ink-2); }
+  .filter-toggle:hover { border-color: var(--ink-2); background-color: var(--hover-bg); }
+  footer a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+}
+
+/* ---------- ⑩ 断点 / 触屏 / 容器：排在最后，压过上面的桌面值 ---------- */
+@media (max-width: 900px) {
+  .schedule { gap: 8px; }
+}
+
+@media (max-width: 768px) {
+  .searchbar { gap: 8px; }
+  .search { flex: 1 1 100%; min-width: 0; }
+  .filters { flex: 1 1 100%; }
+  .filter-toggle { flex: 1 0 100%; }
+  .chips { flex: 1 0 100%; padding-bottom: 8px; }
+}
+
+@media (max-width: 640px) {
+  .searchbar { padding: 12px 0 6px; }
+  .searchhist { top: 50px; }
+  .empty { padding: 32px 16px 40px; }
+  .toast { bottom: calc(12px + env(safe-area-inset-bottom, 0px)); max-width: calc(100vw - 24px); }
+}
+
+@media (pointer: coarse), (max-width: 768px) {
+  .search input { padding-right: 48px; }
+  .search-clear { right: 0; width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+  .schedule .col-head, .mgroup .col-head { padding-top: 6px; padding-bottom: 6px; }
+  .btn, .pager, .check, select, .hchip, .sim-card, .row .ctool, .status-opts button,
+  .row .cprog button, .row .cprog .epin, .row .selbox, .chip button, #toast button,
+  .offlinebar .offline-retry, .filter-toggle {
+    border-radius: var(--r-md);
+  }
+}
+
+/* 动效偏好：统一下降到 0.01ms（T1） */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
