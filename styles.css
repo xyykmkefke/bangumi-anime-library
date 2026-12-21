@@ -1621,3 +1621,23 @@ a, button, input, select, summary, .row, .chip, .hchip, .ctool, .selbox, .filter
   #grid .row { flex-wrap: wrap; }
   #grid .row .row-tools { flex: 1 0 100%; flex-wrap: wrap; justify-content: flex-end; }
 }
+
+/* ===== 2026-12-21 追加层：行标题的溢出裁切边界（视觉验收 P0-3 长标题「露半截字」+ 压住 meta）=====
+
+   问题：`.row-title` 的命中区由 `padding:13px 0; margin:-13px 0` 提供（见 Phase 3 层开头的注释，
+   数值不动），而 `overflow:hidden` 的裁切边界是 **padding box**：`-webkit-line-clamp:N` 只把内容盒
+   压到 N 行，第 N+1 行仍然参与行布局，于是被画进底部那 13px 内边距里——屏幕上就是「半截字」，
+   并正好压在下面那行 meta 上。390 视口 / 全库检索 / 探针超长标题实测：标题盒 65.2px
+   （2 行 39.2 + 上下 13px），第 3 行被裁剩 13/19.6px 的字腰。
+
+   修法：把那 13px 从 padding 换成 **transparent border**。布局尺寸与命中区一字不变
+   （content-box 下 高 = 行数×1.4em + 13 padding-top + 13 border-bottom，与改前全等），
+   但 padding box 的底边就落在第 N 行字脚，overflow 的裁切边界随之回到 content 盒，
+   结果是从「腰斩」变成「整行省略号收尾」。字号 / 行高 / 行数 / max-height / 命中区数值全部未改。
+   注意：本块必须排在文件最末，才能压过 ≤900 的 `padding:13px 0`（同特异性 0,2,0，靠源顺序胜出）。 */
+.row .row-title {
+  padding: 13px 0 0;
+  border-bottom: 13px solid transparent;
+  margin: -13px 0;
+  box-sizing: content-box;
+}
