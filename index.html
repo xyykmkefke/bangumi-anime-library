@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-181Q/OD6fMYfb2bYZtBY12WEwpooDxiZIGQ/lt38tGQ=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-4HHbabLe7SIalIBdJytRRV4sT4zg6697CsXmP4sbtGo=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -22,7 +22,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#f4f1ea">
-<meta name="version" content="1.6.78">
+<meta name="version" content="1.6.79">
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -84,8 +84,8 @@
       <!-- 我的番剧：清单工具条 -->
       <div class="minebar" id="minebar" hidden>
         <div class="stat">收藏 <b id="statCount">0</b> 部</div>
-        <span class="syncstate" id="syncState" hidden></span>
         <span class="spacer"></span>
+        <button class="syncstate" id="syncState" type="button">仅本机</button>
         <button class="btn" id="bulkBtn" type="button">批量</button>
         <button class="btn danger" id="clearBtn" type="button">清空</button>
         <span class="backup-hint" id="backupHint" hidden></span>
@@ -186,7 +186,7 @@
   </div>
   <div class="foot-row">
     <span>数据更新于 <span id="dataUpdated" title="Bangumi 数据快照生成时间">—</span></span>
-    <span title="项目版本">v1.6.78</span>
+    <span title="项目版本">v1.6.79</span>
   </div>
 </footer>
 
@@ -2069,18 +2069,51 @@
     });
   }
 
-  // ---- 云同步状态常驻显示 ----
+  // ---- 云同步状态常驻按钮：文字本身说明状态，点击进入设置或立即同步 ----
   var syncHint = { text: '', tone: '' };
   function renderSyncState() {
     var el = $('syncState');
     if (!el) return;
-    if (!(syncCfg && syncCfg.token && syncCfg.gistId)) {
-      el.hidden = true;
-      return;
+    var cfg = loadSyncCfg() || {};
+    var configured = !!(cfg.token && cfg.gistId);
+    var text;
+    var tone = '';
+    if (!configured) {
+      text = '仅本机';
+    } else if (syncBusy) {
+      text = '同步中…';
+      tone = 'busy';
+    } else if (syncNeedsRetry && navigator.onLine === false) {
+      text = '离线 · 联网后重试';
+      tone = 'err';
+    } else if (syncNeedsRetry) {
+      text = '失败 · 重试';
+      tone = 'err';
+    } else if (syncHint.tone === 'err') {
+      // 致命错误（令牌失效、配置损坏等）不进自动重试，但按钮仍须如实显示失败
+      text = '失败 · 重试';
+      tone = 'err';
+    } else if (dirtyCount() > 0) {
+      if (navigator.onLine === false) {
+        text = '离线 · 联网后重试';
+        tone = 'err';
+      } else {
+        text = '待同步';
+        tone = 'busy';
+      }
+    } else if (cfg.lastSync) {
+      text = '已同步 ' + fmtTime(cfg.lastSync);
+      tone = 'ok';
+    } else {
+      text = '待同步';
+      tone = 'busy';
     }
-    el.hidden = false;
-    el.textContent = syncHint.text || '云同步已开启';
-    el.className = 'syncstate' + (syncHint.tone === 'ok' ? ' ok' : syncHint.tone === 'err' ? ' err' : ' busy');
+    el.textContent = text;
+    el.className = 'syncstate' + (tone ? ' ' + tone : '');
+    // 出错时的完整说明放进 title：按钮只留短状态，详情（限流、权限等）仍可读到
+    el.title = (tone === 'err' && syncHint.tone === 'err' && syncHint.text)
+      ? syncHint.text
+      : (configured ? text : '点击设置云同步');
   }
 
   // 保存筛选视图已随「取消视图切换」一并取消（宪章第 2 节），yuc_views_v1 不再读写
@@ -2801,7 +2834,32 @@
   function changeEp(id, delta) {
     var entry = myMap[id];
     if (!entry) return;
-    setEp(id, (Number(entry.ep) || 0) + delta);
+    var item = byId.get(id);
+    var snap = { s: entry.s, t: entry.t, ep: Number(entry.ep) || 0 };
+    setEp(id, snap.ep + delta);
+    var after = myMap[id];
+    // 越界或输入未生效（集数没变）时不弹提示，免得盖掉 setEp 自己的「已限制」提示
+    if (!after || (Number(after.ep) || 0) === snap.ep) return;
+    var total = item ? (Number(item.e) || 0) : 0;
+    var next = Number(after.ep) || 0;
+    var title = item ? (item.cn || item.n || '未知番剧') : '未知番剧';
+    var msg = (total > 0 && next >= total)
+      ? '《' + title + '》已看完'
+      : '已看到 ' + next + (total > 0 ? ' / ' + total + ' 话' : ' 话');
+    toast(msg, {
+      label: '撤销',
+      fn: function () {
+        var cur = myMap[id];
+        if (!cur) return;
+        cur.s = snap.s;
+        cur.t = snap.t;
+        cur.ep = snap.ep;
+        cur.u = Date.now();
+        if (!saveMine()) return;
+        render();
+        toast('已撤销进度调整');
+      }
+    });
   }
 
   // 事件绑定
@@ -2907,6 +2965,7 @@
     if (!bar) return;
     var wasOffline = !bar.hidden;
     bar.hidden = !off;
+    renderSyncState();
     if (wasOffline && !off) toast('网络已恢复');
   }
   window.addEventListener('offline', function () { setOffline(true); });
@@ -4601,6 +4660,7 @@
       return false;
     }).then(function (ok) {
       syncBusy = false;
+      renderSyncState();
       if (syncQueued) {
         syncQueued = false;
         return syncNow(true);
@@ -4617,6 +4677,11 @@
   }
 
   $('syncBtn').addEventListener('click', openSync);
+  $('syncState').addEventListener('click', function () {
+    var cfg = loadSyncCfg() || {};
+    if (!(cfg.token && cfg.gistId)) openSync();
+    else syncNow(false);
+  });
   $('syncMask').addEventListener('click', closeSync);
   $('syncNowBtn').addEventListener('click', function () {
     var token = $('gistToken').value.trim();

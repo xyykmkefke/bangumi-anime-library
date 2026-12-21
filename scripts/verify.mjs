@@ -3391,12 +3391,15 @@ await acquireBrowserLock({ label: 'verify' });
       window.dispatchEvent(new StorageEvent('storage', {
         key: 'yuc_gist_v1', oldValue: old, newValue: null, storageArea: localStorage
       }));
-      const stateHidden = document.getElementById('syncState').hidden;
+      const stateEl = document.getElementById('syncState');
+      const stateText = stateEl ? stateEl.textContent.trim() : '';
+      const stateHidden = stateEl ? stateEl.hidden : true;
       await new Promise((r) => setTimeout(r, 6000));
       const raw = localStorage.getItem('yuc_gist_v1') || '';
-      return { stateHidden, cleared: !raw, leaked: raw.indexOf('ghp_secret_probe') >= 0 };
+      return { stateText, stateHidden, cleared: !raw, leaked: raw.indexOf('ghp_secret_probe') >= 0 };
     })()`);
-    check('另一标签页断开后本页不再显示同步已开启', crossTabCfg.stateHidden, crossTabCfg);
+    check('另一标签页断开后本页同步按钮回到「仅本机」',
+      crossTabCfg.stateText === '仅本机' && crossTabCfg.stateHidden === false, crossTabCfg);
     check('另一标签页断开后本页在途同步不把 Token 写回', crossTabCfg.cleared && !crossTabCfg.leaked, crossTabCfg);
 
     // 同步在途时改写令牌：在途请求不得把旧配置写回磁盘。
@@ -6237,6 +6240,94 @@ await acquireBrowserLock({ label: 'verify' });
       futureTomb,
     );
     await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_deleted_v1'); true");
+
+    // 集数 +1 追平总话数：toast 提示「已看完」并带撤销，点撤销恢复原状态与集数
+    await cdp.evaluate("localStorage.removeItem('yuc_gist_v1'); localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_deleted_v1'); localStorage.removeItem('yuc_prefs_v1'); true");
+    const epSeed = await cdp.evaluate(`(() => {
+      const list = (window.__searchProbe && typeof window.__searchProbe.data === 'function')
+        ? window.__searchProbe.data() : window.ANIME_DATA;
+      const item = (list || []).find((x) => Number(x.e) >= 2);
+      if (!item) return '';
+      const id = String(item.i);
+      const total = Number(item.e);
+      const now = Date.now();
+      localStorage.setItem('yuc_my_anime_v1', JSON.stringify({
+        [id]: { s: 'doing', t: now, ep: total - 1, u: now },
+      }));
+      return JSON.stringify({ id, total });
+    })()`).catch(() => '');
+    let epSeedRes = {};
+    try { epSeedRes = JSON.parse(epSeed); } catch {}
+    let epUndoOut = epSeed;
+    if (epSeedRes.id) {
+      await cdp.send('Page.reload');
+      for (let i = 0; i < 120; i += 1) {
+        if (await cdp.evaluate('window.__FULL_DATA_READY === true').catch(() => false)) break;
+        await sleep(200);
+      }
+      epUndoOut = await cdp.evaluate(`(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const mine = document.querySelector('.navitem[data-tab="mine"]');
+        if (mine) mine.click();
+        await wait(450);
+        const row = document.querySelector('#grid .row[data-id="' + ${JSON.stringify(epSeedRes.id)} + '"]');
+        if (!row) return JSON.stringify({ err: 'no-row' });
+        row.querySelector('[data-act="epplus"]').click();
+        await wait(300);
+        const toastText = (document.getElementById('toast').textContent || '').trim();
+        const act = document.getElementById('toastAct');
+        const hasAct = !!act && act.textContent === '撤销';
+        const after = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')[${JSON.stringify(epSeedRes.id)}] || {};
+        if (act) act.click();
+        await wait(350);
+        const undone = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')[${JSON.stringify(epSeedRes.id)}] || {};
+        return JSON.stringify({
+          text: toastText, hasAct, afterEp: after.ep, afterS: after.s, afterT: after.t,
+          undoEp: undone.ep, undoS: undone.s, undoT: undone.t,
+        });
+      })()`).catch((e) => JSON.stringify({ err: e.message }));
+    }
+    let epUndoRes = {};
+    try { epUndoRes = JSON.parse(epUndoOut); } catch {}
+    check(
+      '集数 +1 达总话数提示已看完且可撤销恢复',
+      !!epSeedRes.id && !epUndoRes.err && /已看完/.test(epUndoRes.text || '') && epUndoRes.hasAct === true &&
+        epUndoRes.afterEp === epSeedRes.total && epUndoRes.afterS === 'done' &&
+        epUndoRes.undoEp === epSeedRes.total - 1 && epUndoRes.undoS === 'doing' &&
+        epUndoRes.undoT === epUndoRes.afterT,
+      epUndoOut,
+    );
+
+    // 同步状态常驻按钮：未配置时显示「仅本机」，点击打开云同步设置
+    const syncStateBtn = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const mine = document.querySelector('.navitem[data-tab="mine"]');
+      if (mine) mine.click();
+      await wait(350);
+      const btn = document.getElementById('syncState');
+      const bar = document.getElementById('minebar');
+      if (!btn) return JSON.stringify({ err: 'no-btn' });
+      const before = {
+        tag: btn.tagName, text: (btn.textContent || '').trim(), hidden: btn.hidden,
+        visible: !!(bar && !bar.hidden),
+      };
+      btn.click();
+      await wait(300);
+      const modalOpen = !document.getElementById('syncModal').hidden;
+      const mask = document.getElementById('syncMask');
+      if (mask) mask.click();
+      await wait(200);
+      return JSON.stringify(Object.assign(before, { modalOpen }));
+    })()`).catch((e) => JSON.stringify({ err: e.message }));
+    let syncStateRes = {};
+    try { syncStateRes = JSON.parse(syncStateBtn); } catch {}
+    check(
+      '同步状态按钮常驻显示「仅本机」，点击打开设置',
+      !syncStateRes.err && syncStateRes.tag === 'BUTTON' && syncStateRes.text === '仅本机' &&
+        syncStateRes.hidden === false && syncStateRes.visible === true && syncStateRes.modalOpen === true,
+      syncStateBtn,
+    );
+    await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_deleted_v1'); localStorage.removeItem('yuc_gist_v1'); localStorage.removeItem('yuc_prefs_v1'); true");
 
     // 调试探针只在 ?debug=1 或本机挂载。这里用 ?debug=0 强制走「关」这条路径，
     // 断言生产口径（探针与就绪标记都不存在）；再回到默认路径确认「开」仍然成立——

@@ -3,10 +3,12 @@
 - 状态：已完成
 - 一句话说明：本地优先的番剧浏览与追番清单，内置 Bangumi 1990–2026 季度数据；暖纸电视报风格，本季番组表为七栏放送表。
 - 在线地址：<https://xyykmkefke.github.io/bangumi-anime-library/>
-- 当前版本：v1.6.78
+- 当前版本：v1.6.79
 
 ## 当前进度
 
+- [x] v1.6.79 设计升级 2：常显同步状态按钮 + 集数 +1 撤销/完结提示（verify 235/235）。
+- [x] v1.6.78 设计升级 1：放送周刊编辑感（gap 14 / 移动工具条 / 栏头朱红刻线，APCA 0/953）。
 - [x] v1.6.77 商业质感试点 Phase 3（视觉 P0–P2 + 体验 UX-01…32）：对比度、原生 select 重绘、命中区、hover 收进细指针媒体查询、硬编码色归零、筛选折叠、IME 组词守卫、分帧渲染。
 - [x] 2026-12-21 现代克制改版（规范 `frontend-opt/specs/modern-ux-20261221.md` §3.5）。
 
@@ -33,4 +35,4 @@
 - 实测（`audit-rules`）：d1280 / m1024 / m390 / r320 的 `<12px` 0、`overflowPx` 0；桌面 `<24px` 0、移动 `<44px` 0；桌面一屏完整 8 条、首行 202px（改前 225px），行节距桌面 79 / 移动 77 / 320 78 与改前一致；390 仍为 7 条完整 + 第 8 条露头，320 仍 4 条完整 + 第 5 条露头。
 - 对比度：`npm run audit -- --check` 纸色主题 119 组去重组合全部通过（0 不达标）；toast 改为浅底深字以满足隐藏态审计与实际对比。
 - 硬约束：未改 `data/`、未新增依赖 / webfont、未改 URL 契约与 localStorage key；新增颜色全部走既有 token / `color-mix(var(--…))`，`static-audit` 硬编码色 0、重排过渡 0、不安全 hover 0、`!important` 9 → 6。
-- 门禁：`check-csp` OK（2 个内联脚本）；`check-data` 问题 0；`npm test` PASS；`doctor` 46 通过 / 2 警告 / 0 错误（未提交前警告与缺 tag 警告）；`verify` 233/233；`audit-rules` 四视口无回归。截图见 `frontend-opt/evidence/modern-ux-20261221/after/bangumi/`。
+- 门禁：`check-csp` OK（2 个内联脚本）；`check-data` 问题 0；`npm test` PASS；`doctor` 46 通过 / 2 警告 / 0 错误（未提交前警告与缺 tag 警告）；`verify` 235/235；`audit-rules` 四视口无回归。截图见 `frontend-opt/evidence/modern-ux-20261221/after/bangumi/`。

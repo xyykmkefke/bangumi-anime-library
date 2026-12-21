@@ -2,7 +2,7 @@
 
 本地优先的番剧浏览与追番清单。内置 Bangumi 1990–2026 年季度番剧数据，无需账号、无需后端，开箱即用。
 
-当前版本：**v1.6.78**
+当前版本：**v1.6.79**
 
 在线使用：<https://xyykmkefke.github.io/bangumi-anime-library/>
 
@@ -95,7 +95,7 @@ python -m http.server 8080
 ## 开发与验收
 
 ```bash
-npm run verify        # 端到端验收（233 项），需要本机安装 Edge 或 Chrome
+npm run verify        # 端到端验收（235 项），需要本机安装 Edge 或 Chrome
 npm run check-loading # 加载期搜索行为（全库未就绪时不误报「没有找到」）
 npm run views         # 视图一致性（网格/列表/看板/日历/分组 × 详情可达性）
 npm run invariants    # 状态不变量 + 刷新一致性（固定种子的随机交互序列，每 10 步核对一次）
@@ -125,6 +125,8 @@ npm run gh-push       # 经 gh api 推送 main 并创建版本标签（发布用
 
 ## 版本
 
+- v1.6.79：设计升级 2 —— 我的番剧同步状态改为常显可点按钮（仅本机/待同步/同步中/已同步/离线/失败），离线与同步完成即时刷新；集数 +1 增加撤销与完结提示（《标题》已看完 + 撤销，恢复状态/集数/更新时间）。验收 235/235。
+- v1.6.78：设计升级 —— 七栏桌面 gap 8→14px，移动端工具条胶囊化，星期栏头朱红刻线 + 浅朱计数胶囊（文字墨色保 APCA 0）；APCA 1223→0 后 0/953。验收 233/233。
 - v1.6.77：商业质感试点 Phase 3（视觉 P0–P2 + 体验 UX-01…32，全部落在 `styles.css` 末尾的 Phase 3 层与内联脚本）。① 对比度：`--ink-2` #5a5751→#4e4b45、`--vermilion` #b52f26→#9c251e，APCA 不足 1→0；焦点环改靛蓝 2px、offset 由 1px 改 −2px（行内标题有 13px 负外边距扩展命中区，外扩环会被相邻行盖住），反白控件另给 2px 外扩；② 原生 select 全部重绘（`appearance:none` + 自绘箭头，仍是真的 select），nativeSelect 4→0；③ 命中区改用 `padding:13px 0 / margin:-13px 0 / box-sizing:content-box`，去掉 `min-height:44px` 撑出来的 24px 空档，列表行高回落；④ 24 处 `:hover` 全部收进 `@media (hover:hover) and (pointer:fine)`，触屏不再粘假激活态；⑤ 硬编码色 1→0（遮罩走 `--scrim` + color-mix）、z-index 120 进 `--z-progress`（z 战争 1→0）、!important 10→9；⑥ 过渡只做颜色/边框，无过渡元素 250→0；⑦ 新增半调色板 `--rule-mid`/`--rule-field`/`--vermilion-deep`、字号 5 档 token `--t-1..--t-5`、间距 4 度量表、z 量表、动效两档；⑧ 体验：窄屏筛选折叠 `#filterToggle`（aria-expanded/aria-controls，折叠态是 `#filters` 的 hidden，不写 prefs，chips 折叠时仍可见）、IME 组词守卫（compositionstart/end + compositionend 补跑）、番组表 rAF 拆两帧 + 列表指纹未变跳过重排；⑨ 文案去「·」串：结果条/清除筛选/空态放宽项/相似推荐/页脚两行网格。
 - v1.6.76：窄栏与命中区收尾（Phase 1 / Phase 2 追加覆盖层，全部追加在 `styles.css` 末尾）。① 七栏窄栏（`@container schedcol ≤165px`，实测 m1024 ≈140px）标题放开 3 行、meta 从被封面挤剩的 ≈84px 挪到整栏宽一行，meta 三项（评分 · 话数 · 平台）不再整项被裁；② ≤640px 季度控件取消横向滚动改两行（版次独占第一行），r320「本季」不再被切成「本」；③ 触屏 / 窄屏标题恢复 44px 命中区、`.pager` 补 `min-width:44px`、移动端 `select` 抬到 16px（防 iOS 聚焦自动缩放），桌面细指针标题 ≥24×24。实测：默认态 m390 `lt24/lt44` 204/215 → **0/0**、r320 187/214 → **0/0**；全库检索态 d1280/m1024 `lt24` 240 → **0**；900px 细指针 `lt24` 215 → **0**；`overflowPx` 四视口仍为 0，`verify` 233/233。
 - v1.6.75：纸色改版后的移动端与空态收尾。① 全库检索在 390px 下横向溢出 234px（副标题 nowrap 撑宽整行）已修，低于 44px 的交互元素 175 → 0、小于 12px 的文本节点 427 → 0；② 列表行补横向点线、报头工具收进「更多」、缺图占位按星期 / 评分给色阶；③ 占位色阶收口为 `:root` token；④ 「我的番剧」空态补书架占位并禁用批量 / 清空。

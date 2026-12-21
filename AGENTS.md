@@ -13,7 +13,7 @@
 - `npm run check-csp`：内联脚本 sha256 哈希与 CSP 白名单一致。
 - `npm run check-data`：数据质量校验（题材/放送星期覆盖、条目总数、lite 与全库一致性）。
 - `npm test`：SW 缓存域名守卫（jsDelivr 精确/子域匹配，禁止 `indexOf` 模糊判断）。
-- `npm run verify`：端到端浏览器验收（当前 233 项），需本机 Edge/Chrome。
+- `npm run verify`：端到端浏览器验收（当前 235 项），需本机 Edge/Chrome。
 - CI 另跑 `doctor / audit --check / views / invariants / multi-tab / check-loading`。
 
 ## 坑
