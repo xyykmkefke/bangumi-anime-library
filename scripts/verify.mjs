@@ -4360,8 +4360,8 @@ await acquireBrowserLock({ label: 'verify' });
         key: 'yuc_my_anime_v1', newValue: JSON.stringify(cur), storageArea: localStorage
       }));
       await sleep(400);
-      // 等过 5 秒撤销窗口
-      await sleep(5400);
+      // 等过 8 秒撤销窗口（R4-F：撤销窗 5s → 8s，与 cyber / light-novel 对齐）
+      await sleep(8500);
       const el = document.getElementById('toast');
       const txt = (el.textContent || '').replace(/\\s+/g, ' ').trim();
       return {
