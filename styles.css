@@ -2021,6 +2021,53 @@ body.modal-open { overflow: hidden; }
   }
 }
 
+/* ---------- ⑪ 2026-12-21 设计升级：放送周刊编辑感 ---------- */
+@media (min-width: 901px) {
+  .schedule { gap: 14px; }
+}
+@media (max-width: 640px) {
+  .toolbar {
+    width: 100%;
+    border-top: 1px solid var(--rule-soft);
+    padding-top: 8px;
+    justify-content: flex-end;
+  }
+  .toolbar .tool,
+  .toolbar .more-sum {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    padding: 4px 12px;
+    border: 1px solid var(--rule-soft);
+    border-radius: var(--r-pill);
+    background: var(--paper-2);
+    color: var(--ink-2);
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .toolbar .tool:hover,
+  .toolbar .more-sum:hover {
+    background: var(--paper);
+    border-color: var(--rule-mid);
+    color: var(--ink);
+  }
+}
+@media (pointer: coarse), (max-width: 768px) {
+  .toolbar .tool,
+  .toolbar .more-sum { min-height: 44px; }
+}
+.schedule .col-head,
+.mgroup .col-head {
+  border-left: 3px solid var(--vermilion);
+  border-bottom: 1px solid var(--rule-soft);
+}
+.schedule .col-head .n,
+.mgroup .col-head .n {
+  background: color-mix(in srgb, var(--vermilion) 12%, var(--paper));
+  color: var(--ink);
+  border: 1px solid var(--vermilion);
+}
+
 /* 动效偏好：统一下降到 0.01ms（T1） */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

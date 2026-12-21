@@ -2,7 +2,7 @@
 
 本地优先的番剧浏览与追番清单。内置 Bangumi 1990–2026 年季度番剧数据，无需账号、无需后端，开箱即用。
 
-当前版本：**v1.6.77**
+当前版本：**v1.6.78**
 
 在线使用：<https://xyykmkefke.github.io/bangumi-anime-library/>
 
