@@ -2205,6 +2205,11 @@ body.modal-open { overflow: hidden; }
   min-height: var(--hit-desk); border-radius: var(--r-sm);
 }
 .schedule .col.unset .unset-caret { font-size: var(--t-1); color: var(--ink-2); }
+
+/* R7 复查：折叠按钮在触屏需 44px 命中（原 min-height 只给桌面 24，H01） */
+@media (pointer: coarse), (max-width: 768px) {
+  .schedule .col.unset .unset-toggle { min-height: 44px; }
+}
 .schedule .col.unset .unset-note { font-size: var(--t-1); font-weight: 400; color: var(--ink-2); white-space: nowrap; }
 .schedule .col.unset .rows[hidden] { display: none; }  /* 压过 .col.unset .rows 的 display:grid */
 
