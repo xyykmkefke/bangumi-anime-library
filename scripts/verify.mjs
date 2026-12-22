@@ -300,7 +300,7 @@ await acquireBrowserLock({ label: 'verify' });
         '点击条目打开节目单',
         panelState === 'open' && panelTitle === firstTitle &&
           panelLink === `https://bgm.tv/subject/${firstId}` &&
-          Number(panelChips) >= 6 && panelToggle === '加入我的番剧',
+          Number(panelChips) >= 6 && panelToggle === '加入 · 我的番剧',
         detailInfo,
       );
     }
@@ -1409,7 +1409,7 @@ await acquireBrowserLock({ label: 'verify' });
     })()`);
     check('旧版数字数据迁移为「看完」', legacyState === '2|2|看完,看完', legacyState);
 
-    // 状态行（statusRow）已随改版移除：我的番剧固定按状态分四组，空组不渲染
+    // 状态行（statusRow）已随改版移除：我的番剧固定按状态分组（想看/在看/搁置/看完/弃番），空组不渲染
     const countsText = await cdp.evaluate(`(() => {
       const o = {};
       document.querySelectorAll('#grid .mgroup').forEach((g) => {
@@ -1421,8 +1421,9 @@ await acquireBrowserLock({ label: 'verify' });
 
     await cdp.evaluate("document.querySelector('#grid .row .row-link').click()");
     await sleep(300);
+    // R7：新增「搁置」态，状态面板 4 → 5；断言随之改口径（仍校验面板数量与顺序由 STATUS_ORDER 决定）
     const modalOpts = await cdp.evaluate("document.getElementById('program').hidden ? 0 : document.querySelectorAll('#statusOpts [data-status]').length");
-    check('我的番剧可打开状态面板', modalOpts === 4, `${modalOpts} 个状态`);
+    check('我的番剧可打开状态面板', modalOpts === 5, `${modalOpts} 个状态`);
 
     await cdp.evaluate("document.querySelector('#statusOpts [data-status=\"doing\"]').click()");
     await sleep(400);
@@ -4423,8 +4424,8 @@ await acquireBrowserLock({ label: 'verify' });
     })()`).catch((e) => ({ err: e.message }));
     check('详情页「移出」有撤销，撤销后按钮与记录同时回滚',
       detailUndo && detailUndo.hasUndo === true && detailUndo.exact === true &&
-      detailUndo.textAfterRemove === '加入我的番剧' &&
-      detailUndo.textAfterUndo === '移出我的番剧',
+      detailUndo.textAfterRemove === '加入 · 我的番剧' &&
+      detailUndo.textAfterUndo === '移出 · 我的番剧',
       JSON.stringify(detailUndo));
 
     // ⑫ 导入必须有撤销。导入的「合并」是单调加法：已有条目的进度取 max，
@@ -5957,7 +5958,7 @@ await acquireBrowserLock({ label: 'verify' });
       HTMLAnchorElement.prototype.click = function () {};
       // 先把它加入清单，导出才会有这一条（全库检索的行只读，走节目单按钮）
       document.getElementById('detailToggle').click();
-      await waitFor(() => document.getElementById('detailToggle').textContent === '移出我的番剧', 3000);
+      await waitFor(() => document.getElementById('detailToggle').textContent === '移出 · 我的番剧', 3000);
       document.getElementById('exportCsv').click();
       await waitFor(() => csv.length > 0, 3000);
       document.getElementById('exportMd').click();
@@ -6036,7 +6037,7 @@ await acquireBrowserLock({ label: 'verify' });
       localStorage.setItem('yuc_deleted_v1', JSON.stringify({ [id]: Date.now() + 5000 }));
       window.dispatchEvent(new StorageEvent('storage', { key: 'yuc_my_anime_v1' }));
       const settled = await waitFor(
-        () => document.getElementById('detailToggle').textContent === '加入我的番剧', 3000);
+        () => document.getElementById('detailToggle').textContent === '加入 · 我的番剧', 3000);
       return JSON.stringify({
         id,
         beforeText,
@@ -6052,8 +6053,8 @@ await acquireBrowserLock({ label: 'verify' });
     try { crossRes = JSON.parse(crossTabDetail); } catch {}
     check(
       '节目单打开时另一标签页删掉这条，同步为未收藏',
-      crossCards > 0 && crossRes.beforeText === '移出我的番剧' && crossRes.beforeOptsHidden === false &&
-      crossRes.afterText === '加入我的番剧' && crossRes.afterOptsHidden === true &&
+      crossCards > 0 && crossRes.beforeText === '移出 · 我的番剧' && crossRes.beforeOptsHidden === false &&
+      crossRes.afterText === '加入 · 我的番剧' && crossRes.afterOptsHidden === true &&
       crossRes.panelHidden === false && crossRes.titleSame === true,
       crossTabDetail,
     );

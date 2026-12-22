@@ -2175,3 +2175,68 @@ body.modal-open { overflow: hidden; }
   #grid .row.qw .row-main { padding-right: 76px; }
 }
 
+
+/* ===== R7：集数详情控件 / 曜日可读 / 行内 chip 尺寸文案 / 设置补密度与动效 ===== */
+
+/* 1) 行内「＋想看」chip：桌面抬到 ≥32px 高（触屏仍 44），已收藏态保留「已想看」文字 */
+.row .quickwant { min-height: var(--hit-ctl); }
+.row .quickwant .qw-label { letter-spacing: 0.02em; }
+.row .quickwant.on .qw-glyph { font-size: 12px; }
+.row .quickwant.on .qw-label { font-weight: 600; }
+@media (pointer: coarse), (max-width: 768px) {
+  .row .quickwant { min-height: var(--hit-touch); min-width: var(--hit-touch); }
+}
+/* 已收藏 chip 含文字后更宽：加宽 .row-main 右侧 rail，标题仍 line-clamp 截断不重叠 */
+#grid .row.qw .row-main { padding-right: 96px; }
+@media (pointer: coarse), (max-width: 768px) {
+  #grid .row.qw .row-main { padding-right: 104px; }
+}
+
+/* 2) 曜日栏头：月·周一 … 水·周三；次行补「周一/周三」全称，扫读即懂 */
+.schedule .col-head .wd { display: inline-flex; align-items: baseline; gap: 1px; white-space: nowrap; }
+.schedule .col-head .wd .wd-full { font-style: normal; font-size: var(--t-1); font-weight: 400; color: var(--ink-2); letter-spacing: 0; }
+
+/* 3) 「星期未定」默认折叠：栏头可展开，行留在 DOM 里（计数口径不变） */
+.schedule .col.unset .col-head { gap: 8px; }
+.schedule .col.unset .unset-toggle {
+  display: inline-flex; align-items: center; gap: 4px;
+  margin: 0; padding: 0; border: 0; background: transparent;
+  color: inherit; font: inherit; cursor: pointer; text-align: left;
+  min-height: var(--hit-desk); border-radius: var(--r-sm);
+}
+.schedule .col.unset .unset-caret { font-size: var(--t-1); color: var(--ink-2); }
+.schedule .col.unset .unset-note { font-size: var(--t-1); font-weight: 400; color: var(--ink-2); white-space: nowrap; }
+.schedule .col.unset .rows[hidden] { display: none; }  /* 压过 .col.unset .rows 的 display:grid */
+
+/* 4) 详情集数控件：− 看到第 N 话 / 共 N 话 ＋（触屏/桌面命中区均 ≥44） */
+.detail-progress { margin-bottom: var(--sp-4); }
+.detail-progress .dp-label { display: block; font-size: var(--t-1); color: var(--ink-2); margin-bottom: 6px; }
+.detail-progress .dp-controls { display: inline-flex; align-items: center; gap: 8px; }
+.detail-progress .dp-btn {
+  width: var(--hit-touch); height: var(--hit-touch);
+  border: 1px solid var(--rule-field); border-radius: var(--r-md);
+  background: var(--paper); color: var(--ink); font-size: 18px; line-height: 1; cursor: pointer;
+  transition: color var(--dur-1) var(--ease), background-color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
+}
+.detail-progress .dp-btn:disabled { color: var(--rule-field); border-color: var(--rule-soft); cursor: default; }
+@media (hover: hover) and (pointer: fine) {
+  .detail-progress .dp-btn:hover:not(:disabled) { border-color: var(--ink); background: var(--hover-bg); }
+}
+.detail-progress .dp-num { font-family: var(--font-mono); font-size: var(--t-1); color: var(--ink-2); white-space: nowrap; }
+.detail-progress .dp-num b { color: var(--vermilion); font-size: var(--t-3); }
+
+/* 5) 设置：紧凑密度（默认以外，行距/间距收紧；标准密度下 79/77/78 行节距不变） */
+html[data-density="compact"] .row { padding-top: 4px; padding-bottom: 4px; }
+html[data-density="compact"] .schedule { gap: 6px; }
+html[data-density="compact"] .schedule .col-head { padding-top: 3px; padding-bottom: 3px; }
+html[data-density="compact"] .mgroup .col-head { margin-top: 3px; margin-bottom: 2px; }
+
+/* 6) 设置：减少动效（与 prefers-reduced-motion 同效，由用户在本机偏好里强制开启） */
+html[data-motion="reduced"] *,
+html[data-motion="reduced"] *::before,
+html[data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}

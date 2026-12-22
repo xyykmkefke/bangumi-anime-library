@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-gocCdUDURUGJ/aILWC5bxBnlo1qvJT+Oe7ZhrofNRBE=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-YSgqhSevFMspG6srsqaH6mNVNzj3ESLl2xPLjw34Q2E=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -102,6 +102,7 @@
         <span class="bulk-count" id="bulkCount">已选 0 部</span>
         <button class="btn" data-bulk="want" type="button">想看</button>
         <button class="btn" data-bulk="doing" type="button">在看</button>
+        <button class="btn" data-bulk="hold" type="button">搁置</button>
         <button class="btn" data-bulk="done" type="button">看完</button>
         <button class="btn" data-bulk="drop" type="button">弃番</button>
         <button class="btn danger" data-bulk="remove" type="button">移出</button>
@@ -132,8 +133,9 @@
           </select></span>
           <button class="check" id="unseenBtn" type="button" aria-pressed="false" title="只看还没看的（想看）">仅未看</button>
           <button class="check" id="watchingBtn" type="button" aria-pressed="false" title="只看正在看的">仅在看</button>
+          <button class="check" id="holdBtn" type="button" aria-pressed="false" title="只看已搁置的">仅搁置</button>
           <button class="check" id="hideMineBtn" type="button" aria-pressed="false" title="隐藏已加入我的番剧的条目">隐藏已看</button>
-          <button class="check" id="onlyMineBtn" type="button" aria-pressed="false" title="只显示已加入我的番剧的条目">只看已收藏</button>
+          <button class="check" id="onlyMineBtn" type="button" aria-pressed="false" title="只显示已加入我的番剧的条目">只看已加入</button>
           <button class="check" id="highScoreBtn" type="button" aria-pressed="false" title="只看评分 8.0 及以上的番剧">高分 ≥8.0</button>
           <button class="btn" id="clearFiltersBtn" type="button" hidden>清除筛选</button>
         </div>
@@ -166,9 +168,10 @@
       </div>
       <div class="detail-meta" id="detailMeta"></div>
       <div class="status-opts" id="statusOpts" hidden></div>
+      <div class="detail-progress" id="detailProg" hidden></div>
       <div class="similar" id="detailSimilar"></div>
       <div class="modal-actions">
-        <button class="btn primary" id="detailToggle" type="button">加入我的番剧</button>
+        <button class="btn primary" id="detailToggle" type="button">加入 · 我的番剧</button>
         <button class="btn" id="detailShare" type="button">复制链接</button>
         <a class="btn" id="detailLink" target="_blank" rel="noreferrer">Bangumi</a>
       </div>
@@ -218,7 +221,21 @@
         <button type="button" data-font="lg">大</button>
       </div>
     </div>
-    <p class="hint">设置只保存在本机，不参与云同步。</p>
+    <div class="setting-row">
+      <span>密度</span>
+      <div class="seg" id="densitySeg">
+        <button type="button" data-density="normal">标准</button>
+        <button type="button" data-density="compact">紧凑</button>
+      </div>
+    </div>
+    <div class="setting-row">
+      <span>动效</span>
+      <div class="seg" id="motionSeg">
+        <button type="button" data-motion="full">标准</button>
+        <button type="button" data-motion="reduced">减少</button>
+      </div>
+    </div>
+    <p class="hint">当前：字号<span id="curFont">标准</span> · 密度<span id="curDensity">标准</span> · 动效<span id="curMotion">标准</span>。设置只保存在本机，不参与云同步。</p>
     <div class="settings-actions">
       <button class="btn" id="settingsReset" type="button">恢复默认</button>
       <button class="btn primary" id="settingsClose" type="button">完成</button>
@@ -311,17 +328,21 @@
   var DIRTY_KEY = 'yuc_dirty_v1';
   var DEL_KEY = 'yuc_deleted_v1';
   var SETTINGS_KEY = 'yuc_settings_v1';
-  var SETTINGS_DEFAULT = { font: 'md' };
-  var settings = { font: 'md' };
+  var SETTINGS_DEFAULT = { font: 'md', density: 'normal', motion: 'full' };
+  var settings = { font: 'md', density: 'normal', motion: 'full' };
 
   function applySettings() {
     document.documentElement.setAttribute('data-font', settings.font);
+    document.documentElement.setAttribute('data-density', settings.density);
+    document.documentElement.setAttribute('data-motion', settings.motion);
   }
 
   function loadSettings() {
     try {
       var saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
       if (saved && ['sm', 'md', 'lg'].indexOf(saved.font) >= 0) settings.font = saved.font;
+      if (saved && ['normal', 'compact'].indexOf(saved.density) >= 0) settings.density = saved.density;
+      if (saved && ['full', 'reduced'].indexOf(saved.motion) >= 0) settings.motion = saved.motion;
     } catch (e) { /* 忽略损坏的设置 */ }
     applySettings();
   }
@@ -338,8 +359,8 @@
   var DEL_MAX_AGE = 180 * 24 * 60 * 60 * 1000;
   var HIST_MAX = 8;
   var SEASON_OF_MONTH = { 1: 1, 2: 1, 3: 1, 4: 4, 5: 4, 6: 4, 7: 7, 8: 7, 9: 7, 10: 10, 11: 10, 12: 10 };
-  var STATUS = { want: '想看', doing: '在看', done: '看完', drop: '弃番' };
-  var STATUS_ORDER = ['want', 'doing', 'done', 'drop'];
+  var STATUS = { want: '想看', doing: '在看', hold: '搁置', done: '看完', drop: '弃番' };
+  var STATUS_ORDER = ['want', 'doing', 'hold', 'done', 'drop'];
 
   // 题材分类：与 scripts/genres.mjs 的 id/label 保持一致，构建期把 tag 归一后写入 tg 字段
   var GENRES = [
@@ -1036,7 +1057,8 @@
     $('sort').value = state.sort;
     // 勾选按钮一律用 aria-pressed 表达选中态：样式与读屏读同一个来源
     [['onlyMineBtn', state.onlyMine], ['highScoreBtn', state.highScore], ['hideMineBtn', state.hideMine],
-      ['unseenBtn', state.status === 'want'], ['watchingBtn', state.status === 'doing']].forEach(function (pair) {
+      ['unseenBtn', state.status === 'want'], ['watchingBtn', state.status === 'doing'],
+      ['holdBtn', state.status === 'hold']].forEach(function (pair) {
       var btn = $(pair[0]);
       if (btn) btn.setAttribute('aria-pressed', pair[1] ? 'true' : 'false');
     });
@@ -1860,7 +1882,7 @@
           ? '<button class="quickwant on" type="button" data-act="quickwant" aria-pressed="true"' +
               ' title="已收藏《' + escapeHtml(titleText) + '》（' + escapeHtml(STATUS[entry.s] || '看完') + '），点击取消"' +
               ' aria-label="已收藏《' + escapeHtml(titleText) + '》（' + escapeHtml(STATUS[entry.s] || '看完') + '），点击取消">' +
-              '<span class="qw-glyph" aria-hidden="true">✓</span></button>'
+              '<span class="qw-glyph" aria-hidden="true">✓</span><span class="qw-label">已想看</span></button>'
           : '<button class="quickwant" type="button" data-act="quickwant" aria-pressed="false"' +
               ' title="加入想看：' + escapeHtml(titleText) + '" aria-label="加入想看《' + escapeHtml(titleText) + '》">' +
               '<span class="qw-glyph" aria-hidden="true">＋</span><span class="qw-label">想看</span></button>')
@@ -1916,28 +1938,37 @@
 
   function colHtml(items, i) {
     return '<section class="col" aria-label="' + WEEK_FULL[i] + '">' +
-      '<h3 class="col-head"><span>' + WEEK_COLS[i] + '</span><span class="n">' + items.length + '</span></h3>' +
+      '<h3 class="col-head"><span class="wd">' + WEEK_COLS[i] + '<i class="wd-full">·' + WEEK_FULL[i] + '</i></span><span class="n">' + items.length + '</span></h3>' +
       '<div class="rows">' +
       (items.length ? items.map(function (x) { return rowHtml(x, { axis: 'w' }); }).join('') : '<p class="col-empty">无</p>') +
       '</div></section>';
   }
 
   // total：分帧时先画一半行，栏头数字仍必须是**总条数**（传 slice 的 length 会少一半）
-  function unsetColHtml(unset, total) {
-    // 「星期未定」只在真的有条目时出现，横跨七栏
+  // totalAll：本季总条数，用于在栏头标注「星期未定」的占比，让用户知道这块有多重
+  function unsetColHtml(unset, total, totalAll) {
+    // 「星期未定」只在真的有条目时出现，横跨七栏；默认折叠，栏头说明占比，可展开
     if (!unset.length) return '';
     var n = typeof total === 'number' ? total : unset.length;
-    return '<section class="col unset" aria-label="星期未定">' +
-      '<h3 class="col-head"><span>星期未定</span><span class="n">' + n + '</span></h3>' +
-      '<div class="rows">' + unset.map(function (x) { return rowHtml(x, { axis: 'w' }); }).join('') + '</div></section>';
+    var all = typeof totalAll === 'number' && totalAll > 0 ? totalAll : n;
+    var pct = Math.round(n / all * 100);
+    return '<section class="col unset collapsed" aria-label="星期未定">' +
+      '<h3 class="col-head">' +
+        '<button class="unset-toggle" type="button" aria-expanded="false" aria-controls="unsetRows">' +
+          '<span class="unset-caret" aria-hidden="true">▸</span><span>星期未定</span>' +
+        '</button>' +
+        '<span class="unset-note">占本季 ' + pct + '%</span>' +
+        '<span class="n">' + n + '</span>' +
+      '</h3>' +
+      '<div class="rows" id="unsetRows" hidden>' + unset.map(function (x) { return rowHtml(x, { axis: 'w' }); }).join('') + '</div></section>';
   }
 
   // part === 1 只给前 4 栏，part === 2 给后 3 栏 + 星期未定，都不传则是完整一份
   function scheduleHtml(list, part) {
     var g = scheduleCols(list);
     if (part === 1) return g.cols.slice(0, 4).map(colHtml).join('');
-    if (part === 2) return g.cols.slice(4).map(function (items, i) { return colHtml(items, i + 4); }).join('') + unsetColHtml(g.unset);
-    return g.cols.map(colHtml).join('') + unsetColHtml(g.unset);
+    if (part === 2) return g.cols.slice(4).map(function (items, i) { return colHtml(items, i + 4); }).join('') + unsetColHtml(g.unset, g.unset.length, list.length);
+    return g.cols.map(colHtml).join('') + unsetColHtml(g.unset, g.unset.length, list.length);
   }
 
   // 我的番剧：按状态分四组，每组一个栏头 + 条目行
@@ -1976,7 +2007,7 @@
     if (allTab && state.genre !== 'all') chips.push({ k: 'genre', label: '题材', v: GENRE_LABEL[state.genre] || state.genre });
     if (allTab && state.sort !== 'score') chips.push({ k: 'sort', label: '排序', v: chipLabel('sort') });
     if (allTab && state.status !== 'all') chips.push({ k: 'status', label: '状态', v: STATUS[state.status] || state.status });
-    if (allTab && state.onlyMine) chips.push({ k: 'onlyMine', label: '范围', v: '只看已收藏' });
+    if (allTab && state.onlyMine) chips.push({ k: 'onlyMine', label: '范围', v: '只看已加入' });
     if (allTab && state.highScore) chips.push({ k: 'highScore', label: '评分', v: '≥8.0' });
     if (allTab && state.hideMine) chips.push({ k: 'hideMine', label: '范围', v: '隐藏已看' });
     if (!chips.length) {
@@ -2300,7 +2331,7 @@
         var c = chunks[step];
         html = g.cols.slice(c[0], c[0] + c[1]).map(function (items, i) { return colHtml(items, c[0] + i); }).join('');
       } else if (step === chunks.length) {
-        html = unsetColHtml(g.unset.slice(0, mid), g.unset.length);
+        html = unsetColHtml(g.unset.slice(0, mid), g.unset.length, list.length);
       } else {
         // 星期未定后半段：往已经存在的 .col.unset .rows 里追加
         var box = el.querySelector('.col.unset .rows');
@@ -2479,7 +2510,7 @@
           } else {
             emptyEl.innerHTML = SHELF_HTML +
               '<b>还没有加入任何番剧</b>' +
-              '<span class="empty-text">点开任意番剧，在右侧节目单里按「加入我的番剧」</span>' +
+              '<span class="empty-text">点开任意番剧，在右侧节目单里按「加入 · 我的番剧」</span>' +
               '<button class="btn primary" id="browseAllBtn" type="button">去全库检索</button>';
           }
         } else if (!fullReady) {
@@ -2494,7 +2525,7 @@
             '<button class="btn" id="clearMineFilter" type="button">查看全部</button>';
         }
       } else if (state.onlyMine) {
-        emptyEl.innerHTML = '<b>当前筛选下还没有已收藏的番剧</b><span class="empty-text">关闭「只看已收藏」或换个关键词</span>' +
+        emptyEl.innerHTML = '<b>当前筛选下还没有已加入的番剧</b><span class="empty-text">关闭「只看已加入」或换个关键词</span>' +
           '<button class="btn" id="resetFilters" type="button">清除筛选条件</button>';
       } else if (state.hideMine) {
         emptyEl.innerHTML = '<b>当前筛选下没有未收藏的番剧</b><span class="empty-text">关闭「隐藏已看」即可看到已收藏条目</span>' +
@@ -2666,9 +2697,30 @@
         (on ? ' class="active"' : '') + '>' + STATUS[s] + '</button>';
     }).join('') : '';
     var btn = $('detailToggle');
-    btn.textContent = collected ? '移出我的番剧' : '加入我的番剧';
+    btn.textContent = collected ? '移出 · 我的番剧' : '加入 · 我的番剧';
     btn.className = 'btn' + (collected ? ' danger' : ' primary');
     $('detailLink').href = 'https://bgm.tv/subject/' + id;
+
+    // 节目单内直接调整集数：与「我的番剧」行内共用同一 ep 字段与 setEp/changeEp 写入函数，
+    // 点击即时生效并带 toast + 撤销
+    var dp = $('detailProg');
+    if (dp) {
+      dp.hidden = !collected;
+      if (collected) {
+        var dEp = Math.max(0, Number(myMap[id].ep) || 0);
+        var dTot = Number(item.e) || 0;
+        dp.innerHTML = '<span class="dp-label">观看进度</span>' +
+          '<div class="dp-controls">' +
+            '<button type="button" class="dp-btn" data-epd="-1"' + (dEp <= 0 ? ' disabled' : '') +
+              ' aria-label="减少一话">−</button>' +
+            '<span class="dp-num">看到第 <b>' + dEp + '</b> 话' + (dTot ? ' / 共 ' + dTot + ' 话' : '') + '</span>' +
+            '<button type="button" class="dp-btn" data-epd="1"' + (dTot > 0 && dEp >= dTot ? ' disabled' : '') +
+              ' aria-label="增加一话">＋</button>' +
+          '</div>';
+      } else {
+        dp.innerHTML = '';
+      }
+    }
 
     var sims = similarItems(item, 4);
     $('detailSimilar').innerHTML = sims.length
@@ -2896,7 +2948,8 @@
     if (next === (Number(entry.ep) || 0)) return;
     entry.ep = next;
     entry.u = Date.now();
-    if (total > 0 && next >= total) entry.s = 'done';
+    // 显式调整进度追平：自动转为看完（「弃番」「搁置」是用户的显式选择，进度追平不改其状态）
+    if (total > 0 && next >= total && entry.s !== 'drop' && entry.s !== 'hold') entry.s = 'done';
     else if (entry.s === 'done') entry.s = 'doing';
     else if (next > 0 && entry.s === 'want') entry.s = 'doing';
     saveMine();
@@ -2992,6 +3045,7 @@
 
   $('unseenBtn').addEventListener('click', function () { toggleStatusCheck('want'); });
   $('watchingBtn').addEventListener('click', function () { toggleStatusCheck('doing'); });
+  $('holdBtn').addEventListener('click', function () { toggleStatusCheck('hold'); });
 
   // 一键清除平台/地区/题材/状态/勾选/搜索；不碰当前版次（那是番组表的翻版位置）
   $('clearFiltersBtn').addEventListener('click', function () {
@@ -3313,6 +3367,19 @@
 
   // 条目区（番组表七栏 + 列表）共用一套事件：行内动作、进度输入、标题链接、方向键
   listRoot.addEventListener('click', function (e) {
+    // 「星期未定」栏默认折叠：栏头按钮展开/收起，行始终留在 DOM 里（计数与门禁口径不变）
+    var tog = e.target.closest ? e.target.closest('.unset-toggle') : null;
+    if (tog) {
+      var sec = tog.closest('.col.unset');
+      var urows = sec ? sec.querySelector('.rows') : null;
+      var open = tog.getAttribute('aria-expanded') === 'true';
+      tog.setAttribute('aria-expanded', open ? 'false' : 'true');
+      if (sec) sec.classList.toggle('collapsed', open);
+      if (urows) urows.hidden = open;
+      var caret = tog.querySelector('.unset-caret');
+      if (caret) caret.textContent = open ? '▸' : '▾';
+      return;
+    }
     var act = e.target.closest('[data-act]');
     if (act) {
       var actRow = act.closest('.row');
@@ -3414,6 +3481,13 @@
     setStatus(modalId, btn.dataset.status);
   });
 
+  // 节目单内集数控件：− / ＋ 走 changeEp（带 toast + 撤销），与行内工具同一写入路径
+  $('detailProg').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-epd]');
+    if (!btn || !modalId || btn.disabled) return;
+    changeEp(modalId, Number(btn.dataset.epd) || 0);
+  });
+
   // 复制文本：优先 Clipboard API，不可用时退回隐藏 textarea + execCommand
   function copyText(text, done) {
     var fallback = function () {
@@ -3509,12 +3583,32 @@
 
   function syncSettingsUI() {
     var seg = $('fontSeg');
-    if (!seg) return;
-    seg.querySelectorAll('[data-font]').forEach(function (btn) {
+    if (seg) seg.querySelectorAll('[data-font]').forEach(function (btn) {
       var on = btn.getAttribute('data-font') === settings.font;
       btn.classList.toggle('active', on);
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
+    var dSeg = $('densitySeg');
+    if (dSeg) dSeg.querySelectorAll('[data-density]').forEach(function (btn) {
+      var on = btn.getAttribute('data-density') === settings.density;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    var mSeg = $('motionSeg');
+    if (mSeg) mSeg.querySelectorAll('[data-motion]').forEach(function (btn) {
+      var on = btn.getAttribute('data-motion') === settings.motion;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    // 设置面板里直读当前档，用户不必从分段高亮去猜
+    var label = {
+      font: { sm: '小', md: '标准', lg: '大' },
+      density: { normal: '标准', compact: '紧凑' },
+      motion: { full: '标准', reduced: '减少' }
+    };
+    if ($('curFont')) $('curFont').textContent = label.font[settings.font] || '标准';
+    if ($('curDensity')) $('curDensity').textContent = label.density[settings.density] || '标准';
+    if ($('curMotion')) $('curMotion').textContent = label.motion[settings.motion] || '标准';
   }
 
   // 弹窗锁背景滚动（T4）：help / settings / sync 任一打开时给 body 加 modal-open；
@@ -3546,6 +3640,8 @@
     }
     if (e.target.closest('#settingsReset')) {
       settings.font = SETTINGS_DEFAULT.font;
+      settings.density = SETTINGS_DEFAULT.density;
+      settings.motion = SETTINGS_DEFAULT.motion;
       applySettings();
       saveSettings();
       syncSettingsUI();
@@ -3555,6 +3651,22 @@
     var fontBtn = e.target.closest('#fontSeg [data-font]');
     if (fontBtn) {
       settings.font = fontBtn.getAttribute('data-font');
+      applySettings();
+      saveSettings();
+      syncSettingsUI();
+      return;
+    }
+    var densityBtn = e.target.closest('#densitySeg [data-density]');
+    if (densityBtn) {
+      settings.density = densityBtn.getAttribute('data-density');
+      applySettings();
+      saveSettings();
+      syncSettingsUI();
+      return;
+    }
+    var motionBtn = e.target.closest('#motionSeg [data-motion]');
+    if (motionBtn) {
+      settings.motion = motionBtn.getAttribute('data-motion');
       applySettings();
       saveSettings();
       syncSettingsUI();
@@ -4642,7 +4754,7 @@
       // 「进度追平 ⇒ 看完」只用于解释双方都没表态的推导态；「弃番」是用户的显式选择，
       // 与加载期校正（applyFullData）同一条留手：合并一次就把弃番改回看完，
       // 等于每次同步都在撤销用户的决定，而且会把这个改动推回云端
-      if (total > 0 && ep >= total && status !== 'drop') status = 'done';
+      if (total > 0 && ep >= total && status !== 'drop' && status !== 'hold') status = 'done';
       var joined = Math.min(Number(l.t) || Infinity, r.t || Infinity);
       var next = {
         s: status,
@@ -5009,7 +5121,7 @@
         ep = tot;
         epFixed += 1;
       }
-      if (tot > 0 && ep >= tot && ent.s !== 'done' && ent.s !== 'drop') {
+      if (tot > 0 && ep >= tot && ent.s !== 'done' && ent.s !== 'drop' && ent.s !== 'hold') {
         ent.s = 'done';
         epFixed += 1;
       }
