@@ -2418,7 +2418,7 @@ html[data-motion="reduced"] *::after {
   font-size: 12px;
   font-weight: 700;
   line-height: 1;
-  box-shadow: 0 1px 2px rgba(20, 18, 12, 0.10);
+  box-shadow: var(--shadow-1);
   transition: color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
 }
 /* hover / focus：逐渐提亮——文字回到正文墨色（15:1），边框加深，阴影加强，
@@ -2429,7 +2429,7 @@ html[data-motion="reduced"] *::after {
 .row:focus-within .tilewant .tp-glyph {
   color: var(--ink);
   border-color: var(--ink);
-  box-shadow: 0 1px 3px rgba(20, 18, 12, 0.20);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 18%, transparent);
 }
 .row .tileplus:focus-visible,
 .row .tilewant:focus-visible {
@@ -2448,13 +2448,16 @@ html[data-motion="reduced"] *::after {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-/* 触屏 / ≤768：命中 ≥44×44（视觉保留小药丸，热区撑到 44——「视觉小、热区大」） */
+/* 触屏 / ≤768：命中 ≥44×44（视觉保留小药丸，热区撑到 44——「视觉小、热区大」）
+   左缘由 6px 收到 0：单栏宽屏（mobile-390）里瓦片是 flex 行、row-link 铺满整行，
+   药丸压在标题链接边缘仅 4px 会误触（点歪=打开详情而非加入/＋1）。收到 0 后药丸靠齐封面左缘，
+   与 row-link 左缘拉开 ≥8px（探针实测）。只挪位置、不改 44×44 命中框与行高/密度。 */
 @media (pointer: coarse), (max-width: 768px) {
   .row .tileplus,
   .row .tilewant {
     width: 44px;
     height: 44px;
-    left: 6px;
+    left: 0;
     bottom: 6px;
   }
   .row .tilewant { width: auto; min-width: 44px; }

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-7wVuouhUkAeWBBJmv3KPKC6BLlDYblV36mRxUMB92Uc=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-qeQ7qkVGbE3bkhuGadzmR70Ux15CFgLfap7TL4sWtX8=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -1965,12 +1965,15 @@
           (coverSrcset(x.img) ? ' srcset="' + coverSrcset(x.img) + '" sizes="44px"' : '') +
           ' alt="">' : '') +
       '</span>' +
-      tileplus +
       '<span class="row-main">' +
         '<a class="row-link row-title" href="#d=' + escapeHtml(id) + '" title="' + escapeHtml(fullTitle) + '">' + title + '</a>' +
         (sub ? '<span class="row-sub" title="' + escapeHtml(x.n) + '">' + sub + '</span>' : '') +
         '<span class="row-meta" title="' + escapeHtml(nums) + '"><span class="row-num">' + metaHtml + '</span>' + mark + '</span>' +
       '</span>' +
+      // tileplus 放在 row-main 之后：DOM 顺序 = 视觉顺序（标题在上、药丸在下），
+      // 使 Tab 先到 row-link 再到 tileplus，消除「Tab 顺序与视觉顺序撕裂」。
+      // 绝对定位（position:absolute + left/bottom，见 CSS）不受同级 DOM 顺序影响，位置不变。
+      tileplus +
       tools +
       quickwant +
     '</div>';
