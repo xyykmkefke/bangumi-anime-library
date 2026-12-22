@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-lJRaIgQrB6nyGJyDJ0S+pv0xkX2+eGq4NOgoZtN3cYI=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-7wVuouhUkAeWBBJmv3KPKC6BLlDYblV36mRxUMB92Uc=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -1920,6 +1920,15 @@
         (tileDone ? ' disabled aria-disabled="true"' : '') +
         ' aria-label="看到第 ' + ep + ' 话，+1" title="看到第 ' + ep + ' 话，+1">' +
         '<span class="tp-glyph" aria-hidden="true">＋1</span></button>';
+    } else if (opts.schedule && !entry) {
+      // 未收藏的番：给「＋想看」入口（原先完全没有入口，用户看了一集想顺手加入时无路可走）。
+      // 复用全库检索行内 .quickwant 完全相同的写入链路（data-act="quickwant" → quickWant(id)：
+      // newEntry/markDeleted/saveMine/render + toast + 8s 撤销），不新建任何存储 key。
+      // 点击后 saveMine 会 bump mapRev → scheduleSig 变 → 整表重绘，该瓦片下一帧即变为
+      // 「已收藏 + ＋1」形态（.ep-ready）。视觉与命中框与 .tileplus 对齐（见 CSS）。
+      tileplus = '<button class="tilewant" type="button" data-act="quickwant" tabindex="-1"' +
+        ' aria-label="加入想看：《' + escapeHtml(titleText) + '》" title="加入想看：《' + escapeHtml(titleText) + '》">' +
+        '<span class="tp-glyph" aria-hidden="true">＋想看</span></button>';
     }
     // 全库检索行内的快速「＋想看」：只有 opts.quickWant 传入的列表分支（全库检索）才有。
     // 未收藏 → 「＋想看」；已收藏（想看/在看/看完/弃番）→ 勾选态「✓」，
@@ -2338,9 +2347,9 @@
     }
   }
 
-  // 让每行的 .quickwant / .tileplus 的 tabIndex 跟随同一行 .row-link 的 tabIndex（0 才可 Tab）。
+  // 让每行的 .quickwant / .tileplus / .tilewant 的 tabIndex 跟随同一行 .row-link 的 tabIndex（0 才可 Tab）。
   function syncQuickTabs(root) {
-    var chips = root.querySelectorAll('.quickwant, .tileplus');
+    var chips = root.querySelectorAll('.quickwant, .tileplus, .tilewant');
     for (var i = 0; i < chips.length; i += 1) {
       var row = chips[i].closest('.row');
       var link = row ? row.querySelector('.row-link') : null;
@@ -2364,10 +2373,22 @@
     // 分帧期间「.row 数量 > 0」不再是「画完了」的信号（第一帧只有三栏），
     // 给脚本一个明确的完成标记：paint=painting → done。门禁的等待条件读这个。
     el.dataset.paint = 'painting';
+    // 滚动稳定：分帧重绘的第一帧只画 3 栏，整页会瞬间变矮，浏览器把滚动位置夹回顶部——
+    // 用户滚到中段点「＋1」/「＋想看」时整页会「跳回顶」。这里锁住当前高度与滚动位置，
+    // 画完再释放/复位，保证加入/调进度后滚动位置不跳变（行节距与密度不变）。
+    var keepH = el.offsetHeight;
+    var keepY = window.pageYOffset || window.scrollY || 0;
+    if (keepH) el.style.minHeight = keepH + 'px';
+    var releaseKeep = function () {
+      el.style.minHeight = '';
+      var curY = window.pageYOffset || window.scrollY || 0;
+      if (Math.abs(curY - keepY) > 2 && typeof window.scrollTo === 'function') window.scrollTo(0, keepY);
+    };
     if (typeof requestAnimationFrame !== 'function') {
       el.innerHTML = scheduleHtml(list);
       el.setAttribute('aria-busy', 'false');
       el.dataset.paint = 'done';
+      releaseKeep();
       decorateRows(el);
       return;
     }
@@ -2398,6 +2419,7 @@
       if (step > chunks.length + 1) {
         el.setAttribute('aria-busy', 'false');
         el.dataset.paint = 'done';
+        releaseKeep();
         decorateRows(el);
         scheduleFrame = 0;
         return;

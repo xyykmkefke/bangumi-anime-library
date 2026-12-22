@@ -6493,6 +6493,9 @@ await acquireBrowserLock({ label: 'verify' });
         const btn = row.querySelector('.tileplus');
         if (!btn) return JSON.stringify({ err: 'no-tileplus' });
         const aria = btn.getAttribute('aria-label');
+        // 桌面常显回归：未 hover（程序化 eval 不触发 :hover）时 .tileplus 必须可见（opacity>0），
+        // 防止将来又被打回 opacity:0「只在 hover 浮现 → 用户不知道有入口」。
+        const plusOpacity = parseFloat(getComputedStyle(btn).opacity);
         // 密度：首栏全部行 + 行节距（桌面七栏；一屏 8 条 = 首栏 8 行且 8×79<900 全可见）
         const col = document.querySelector('#schedule .col .rows');
         const colRows = col ? [].slice.call(col.querySelectorAll('.row')) : [];
@@ -6517,7 +6520,24 @@ await acquireBrowserLock({ label: 'verify' });
         const row2 = document.querySelector('#schedule .row[data-id="' + id + '"]');
         const afterCount = row2 && row2.querySelector('.tileep-count') ? row2.querySelector('.tileep-count').textContent : null;
         const afterEp = (JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')[id] || {}).ep;
-        return JSON.stringify({ id, aria, beforeCount, afterCount, beforeEp, afterEp, firstCol, pitch, overlaps, hitW, hitH });
+        // 未收藏瓦片「＋想看」：找一条未收藏（无 .ep-ready、无 .tileplus）的行，点击后该行应变
+        // 「已收藏 + ＋1」形态（.ep-ready + .tileplus），且写入 want 状态（复用 quickWant 链路）。
+        const wantBtn = document.querySelector('#schedule .row:not(.ep-ready) .tilewant');
+        let want = { found: !!wantBtn };
+        if (wantBtn) {
+          const wrow = wantBtn.closest('.row');
+          const wid = wrow.dataset.id;
+          want.label = wantBtn.getAttribute('aria-label');
+          want.beforeReady = wrow.classList.contains('ep-ready');
+          wantBtn.click();
+          await wait(500);
+          const wrow2 = document.querySelector('#schedule .row[data-id="' + wid + '"]');
+          want.afterReady = !!(wrow2 && wrow2.classList.contains('ep-ready'));
+          want.afterHasPlus = !!(wrow2 && wrow2.querySelector('.tileplus'));
+          want.afterS = (JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')[wid] || {}).s || null;
+          want.toastUndo = !!(document.getElementById('toast') && document.getElementById('toastAct'));
+        }
+        return JSON.stringify({ id, aria, beforeCount, afterCount, beforeEp, afterEp, plusOpacity, firstCol, pitch, overlaps, hitW, hitH, want });
       })()`).catch((e) => JSON.stringify({ err: e.message }));
     }
     let sres = {};
@@ -6530,13 +6550,29 @@ await acquireBrowserLock({ label: 'verify' });
       !!schedSeedRes.id && !schedSeedRes.err && !sres.err &&
         /看到第 3 话，\+1/.test(sres.aria || '') &&
         sres.beforeEp === 3 && sres.afterEp === 4 && cntOk &&
-        sres.hitW >= 24 && sres.hitH >= 24 && sres.overlaps === false,
+        sres.hitW >= 28 && sres.hitH >= 28 && sres.overlaps === false,
       schedPillOut,
     );
     check(
       '本季番组表一屏 8 条 / 行节距 79 未变（瓦片加 ＋1 不破密度）',
       !sres.err && sres.firstCol === 8 && sres.pitch === 79,
       JSON.stringify({ firstCol: sres.firstCol, pitch: sres.pitch }),
+    );
+    // 桌面常显回归（防退化）：未 hover 时 .tileplus 必须可见（opacity>0）。
+    // 失败条件：改回 opacity:0（默认隐藏、只在 hover 浮现）→ plusOpacity 变 0 即红。
+    check(
+      '本季番组表瓦片「＋1」桌面未 hover 也可见（.tileplus opacity>0）',
+      !sres.err && typeof sres.plusOpacity === 'number' && sres.plusOpacity > 0,
+      JSON.stringify({ plusOpacity: sres.plusOpacity }),
+    );
+    // 未收藏瓦片「＋想看」入口：存在，点击后该行变「已收藏 + ＋1」形态，写入 want，且 toast 带撤销。
+    // 失败条件：删掉 tilewant 分支 → want.found=false；点击不调 quickWant → afterReady/afterS 不符。
+    check(
+      '本季番组表未收藏瓦片有「＋想看」且点击后变「已收藏+＋1」',
+      !sres.err && sres.want && sres.want.found === true && sres.want.beforeReady === false &&
+        sres.want.afterReady === true && sres.want.afterHasPlus === true &&
+        sres.want.afterS === 'want' && sres.want.toastUndo === true,
+      JSON.stringify(sres.want),
     );
     await cdp.send('Emulation.clearDeviceMetricsOverride');
     await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_deleted_v1'); true");

@@ -2368,7 +2368,11 @@ html[data-motion="reduced"] *::after {
    桌面 hover / focus-within 才浮现（不做 240 个常显按钮），触屏常显且命中 ≥44×44；
    计数 .tileep-count 是 .row-meta 的 flex 兄弟（mark 恒钉右侧），不被 meta 的 overflow 裁掉，
    也不与评分/话数重叠。颜色全走 token，浅色/暗色自动跟随。 */
-.row .tileplus {
+/* 命中框：桌面 34×28（高度由 24 提到 28，满足 WCAG 2.5.8 的 24 且更接近 44；
+   视觉药丸仍是 22 高的纸色小药丸，命中由外层 button 提供；与相邻元素留 ≥8px）。
+   .tileplus = 已收藏「＋1」，.tilewant = 未收藏「＋想看」，几何/命中共用一套。 */
+.row .tileplus,
+.row .tilewant {
   position: absolute;
   left: 4px;
   bottom: 3px;
@@ -2376,50 +2380,62 @@ html[data-motion="reduced"] *::after {
   display: inline-grid;
   place-items: center;
   width: 34px;
-  height: 24px;
-  min-width: 24px;
-  min-height: 24px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
   margin: 0;
   padding: 0;
   border: 0;
   background: transparent;
   cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(2px);
-  transition: opacity 0.12s ease, transform 0.12s ease;
+  opacity: 1;              /* 常显（原先 0，只在 hover 浮现 → 用户根本不知道瓦片上有入口） */
+  pointer-events: auto;    /* 常显即可点，不必先 hover */
   -webkit-tap-highlight-color: transparent;
 }
-/* 视觉药丸：小（桌面 30×22），热区由外层 .tileplus 提供 */
-.row .tileplus .tp-glyph {
+/* 「＋想看」三字更宽：命中框随内容加宽，高度仍 28 */
+.row .tilewant { width: auto; }
+/* 视觉药丸：桌面 30×22，热区由外层 button 提供。
+   默认态「克制」—— 次要墨色文字 + 低对比边框 + 小尺寸，不再用整体 opacity 淡出：
+   整颗 button 走 opacity .55 会把文字对比一起压到 ~3.9:1（浅色，未达 4.5）——
+   改用 --ink-2 文字（浅色 7.4:1 / 暗色 7.2:1）+ 透明底，既克制又稳过对比门槛。 */
+.row .tileplus .tp-glyph,
+.row .tilewant .tp-glyph {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   height: 22px;
   min-width: 30px;
-  padding: 0 7px;
+  /* 「＋1」单行：全角「＋」12px + 「1」7px≈19px；.tileplus 桌面按钮固定 34px，
+     左右各 5px padding（原 7px 只剩 18px 内容宽 < 19px 会折成两行「＋/1」），
+     收到 5px 后内容宽 22px 恰好容纳，配 nowrap 兜底，按钮命中框仍 34×28 不变。 */
+  padding: 0 5px;
+  white-space: nowrap;
   border: 1px solid var(--rule-field);
   border-radius: 999px;
   background: var(--paper);
-  color: var(--ink);
+  color: var(--ink-2);
   font-family: var(--font-sans);
   font-size: 12px;
   font-weight: 700;
   line-height: 1;
-  box-shadow: 0 1px 2px rgba(20, 18, 12, 0.14);
+  box-shadow: 0 1px 2px rgba(20, 18, 12, 0.10);
+  transition: color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
 }
-.row.ep-ready:hover .tileplus,
-.row.ep-ready:focus-within .tileplus {
-  opacity: 1;
-  pointer-events: auto;
-  transform: none;
+/* hover / focus：逐渐提亮——文字回到正文墨色（15:1），边框加深，阴影加强，
+   给出「这里可点」的即时反馈（不再是从无到有的闪现）。 */
+.row:hover .tileplus .tp-glyph,
+.row:focus-within .tileplus .tp-glyph,
+.row:hover .tilewant .tp-glyph,
+.row:focus-within .tilewant .tp-glyph {
+  color: var(--ink);
+  border-color: var(--ink);
+  box-shadow: 0 1px 3px rgba(20, 18, 12, 0.20);
 }
-.row .tileplus:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
-  transform: none;
+.row .tileplus:focus-visible,
+.row .tilewant:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 1px;
+  border-radius: 999px;
 }
 .row .tileplus:disabled { cursor: default; }
 .row .tileplus:disabled .tp-glyph {
@@ -2427,27 +2443,21 @@ html[data-motion="reduced"] *::after {
   border-color: var(--rule-soft);
   box-shadow: none;
 }
-/* 已追平：hover 时仍露出灰态以告知「已看完」，但不可点 */
-.row.ep-ready:hover .tileplus:disabled {
-  opacity: 0.7;
-  pointer-events: none;
-}
 /* 计数：≥12px，等宽数字，避免 3/12 → 3/9 时抖动 */
 .row .mark.tileep-count {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-/* 触屏 / ≤768：常显，命中 ≥44×44（视觉保留小药丸，热区撑到 44——「视觉小、热区大」） */
+/* 触屏 / ≤768：命中 ≥44×44（视觉保留小药丸，热区撑到 44——「视觉小、热区大」） */
 @media (pointer: coarse), (max-width: 768px) {
-  .row .tileplus {
-    opacity: 1;
-    pointer-events: auto;
-    transform: none;
+  .row .tileplus,
+  .row .tilewant {
     width: 44px;
     height: 44px;
     left: 6px;
     bottom: 6px;
   }
-  .row .tileplus .tp-glyph { height: 24px; min-width: 34px; }
-  .row.ep-ready:hover .tileplus:disabled { opacity: 0.55; }
+  .row .tilewant { width: auto; min-width: 44px; }
+  .row .tileplus .tp-glyph,
+  .row .tilewant .tp-glyph { height: 24px; min-width: 34px; }
 }
