@@ -2152,3 +2152,26 @@ body.modal-open { overflow: hidden; }
   }
 }
 
+/* ===== R6：行内「＋想看」chip 绝对定位到行右上角，消除折行锯齿 =====
+   ≤640 的 `#grid .row { flex-wrap: wrap }`（为「我的番剧」工具条换行而设）会让 flow 内的
+   chip 在长标题把 .row-main 撑宽时被 margin-left:auto 挤到第二行——行高在 66/110 间交替。
+   把 quickWant 行（.row.qw）的 chip 取出 flex 流、钉到行右上角，并在 .row-main 右侧留一条
+   rail：标题/原名照常 line-clamp 截断，行高回到由封面(60)+内边距决定的稳定值。
+   只有全库检索（quickWant）行带 .qw，七栏番组表 / 我的番剧不含 → 零改动。
+   选择器一律带 #grid 前缀（1,x,0）：≤640 的 `#grid .row{flex-wrap:wrap}` 是指号+类的 (1,1,0)，
+   纯 .row.qw (0,2,0) 压不过它，必须同带 #grid 才能覆盖 nowrap。 */
+#grid .row.qw { position: relative; flex-wrap: nowrap; }  /* nowrap：让 .row-main 收缩而不是被 padding-right 撑宽后折到第二行 */
+#grid .row.qw .quickwant {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  margin-left: 0;
+  align-self: auto;
+  z-index: 1;
+}
+#grid .row.qw .row-main { flex: 1 1 auto; min-width: 0; box-sizing: border-box; padding-right: 68px; }
+@media (pointer: coarse), (max-width: 768px) {
+  #grid .row.qw .quickwant { top: 10px; right: 10px; }
+  #grid .row.qw .row-main { padding-right: 76px; }
+}
+

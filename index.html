@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-68qXpz9GQYsp6i+Vqw9Fsugll/KMhqbiKCWirwAj00A=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-gocCdUDURUGJ/aILWC5bxBnlo1qvJT+Oe7ZhrofNRBE=' 'sha256-YwYPps8em04IqLnqlinRQClAALOsb2XL0R9LTT6eKbU=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -1832,10 +1832,12 @@
       var na = i === 0 && !x.s ? ' data-na="1"' : '';
       return '<span class="m-item"' + na + '>' + escapeHtml(t) + '</span>';
     }).join('');
-    // 在看是这份版面里唯一的朱红标记：其余全是墨与纸的灰阶
-    var mark = entry && entry.s === 'doing'
+    // 在看是这份版面里唯一的朱红标记：其余全是墨与纸的灰阶。
+    // R6：quickWant 视图（全库检索）的状态由行尾 chip 的勾/文案单独承担，这里不再输出 .mark，
+    //     否则行尾会同时出现「想看」文字 + 朱红圆勾 ✓，同一状态表达两遍。
+    var mark = opts.quickWant ? '' : (entry && entry.s === 'doing'
       ? '<span class="mark">在看</span>'
-      : (entry ? '<span class="mark plain">' + escapeHtml(STATUS[entry.s] || '看完') + '</span>' : '');
+      : (entry ? '<span class="mark plain">' + escapeHtml(STATUS[entry.s] || '看完') + '</span>' : ''));
     var ep = entry ? Math.max(0, Number(entry.ep) || 0) : 0;
     var total = Number(x.e) || 0;
     var prog = opts.tools && entry
@@ -1876,7 +1878,8 @@
         '</span>'
       : '';
     // 插值处一律过 escapeHtml：id 实际全是数字，但「当前数据恰好干净」不是保证。
-    return '<div class="row' + (selected ? ' selected' : '') + '" data-id="' + escapeHtml(id) + '">' +
+    // qw：quickWant 行加标记类，供 CSS 把 chip 绝对定位到行右上角（脱离 flex 流，消除折行锯齿）。
+    return '<div class="row' + (selected ? ' selected' : '') + (opts.quickWant ? ' qw' : '') + '" data-id="' + escapeHtml(id) + '">' +
       '<span class="thumb" data-glyph="' + escapeHtml(coverGlyph(titleText)) + '" data-ph="' + coverTone(x, opts.axis || 's') + '">' +
         (x.img ? '<img loading="lazy" decoding="async" referrerpolicy="no-referrer" src="' + escapeHtml(x.img) + '"' +
           (coverSrcset(x.img) ? ' srcset="' + coverSrcset(x.img) + '" sizes="44px"' : '') +

@@ -7,12 +7,23 @@
 
 ## 当前进度
 
+- [x] 2026-12-22 R6 收口：全库检索行内「＋想看」chip 绝对定位到行右上角，消除长标题行被 `margin-left:auto` 挤到第二行导致的锯齿行高；勾选态去掉 `.mark` 双表达（状态只由 chip 承担）。本季七栏 / 我的番剧零改动（verify 235/235，截图 `frontend-opt/evidence/audit-round3-20261221/r6/`）。
 - [x] 2026-12-21 R5-B 收口：全库检索（`#grid`）行内快速「＋想看」三态 chip（未收藏「＋想看」/已收藏朱红勾选可取消，点击带 toast + 8000ms 撤销）；本季七栏番组表与「我的番剧」不受影响（verify 235/235，截图 `frontend-opt/evidence/audit-round3-20261221/r5b/`）。
 - [x] 2026-12-21 R4-F 收口：栏头减重（顶边归零、只留底边 1px）、页脚左对齐 + 版本行尾 + `│` 分隔、toast 2000ms / 撤销 8000ms、无结果空态对齐 sibling（verify 235/235，截图 `frontend-opt/evidence/audit-round3-20261221/r4f/`）。
 - [x] v1.6.79 设计升级 2：常显同步状态按钮 + 集数 +1 撤销/完结提示（verify 235/235）。
 - [x] v1.6.78 设计升级 1：放送周刊编辑感（gap 14 / 移动工具条 / 栏头朱红刻线，APCA 0/953）。
 - [x] v1.6.77 商业质感试点 Phase 3（视觉 P0–P2 + 体验 UX-01…32）：对比度、原生 select 重绘、命中区、hover 收进细指针媒体查询、硬编码色归零、筛选折叠、IME 组词守卫、分帧渲染。
 - [x] 2026-12-21 现代克制改版（规范 `frontend-opt/specs/modern-ux-20261221.md` §3.5）。
+
+## 2026-12-22 R6 收口（行内「＋想看」chip 绝对定位 / 勾选态去双表达）
+
+- 范围：只动全库检索视图（`rowHtml(x,{quickWant:true})` 生成的行，新增 `.row.qw` 类）；本季七栏番组表（`#schedule`）与「我的番剧」（`tools:true`）**不含 `.qw`，零改动**，行节距 79 实测不变（`#schedule` 行高 77/78）。
+- 问题 1（行高锯齿）：根因是 ≤640 的 `#grid .row{flex-wrap:wrap}`（为「我的番剧」工具条换行而设）会让 flow 内、带 `margin-left:auto` 的 chip 在长标题把 `.row-main` 撑宽时折到第二行，行高在 66/110 间交替。**修法**：把 chip 取出 flex 流，绝对定位到行右上角（`#grid .row.qw{position:relative;flex-wrap:nowrap}` + `#grid .row.qw .quickwant{position:absolute;top/right:8px（触屏 10px）}`），并在 `.row-main` 右侧留 rail（`padding-right` 桌面 68 / 触屏 76，配合 `box-sizing:border-box` + `flex:1 1 auto;min-width:0`，让 `.row-main` 收缩而不是被 padding 撑宽后折行）。选择器一律带 `#grid` 前缀（`1,x,0`）——纯 `.row.qw`（`0,2,0`）压不过 `#grid .row`（`1,1,0`）的 `flex-wrap:wrap`。
+- 行高实测（390）：**改前**（R5 HEAD）`{77:198, 129:29, 197:8, 198:4}`——chip 折行造成 129/197/198 三类锯齿行，最大落差 121px；**改后** `{77:218, 78:8, 79:1, 97:13}`。短标题行稳定 77–79（落差 ≤2px）；仅 13 行为 97px，均是**真两行标题**（如「攻壳机动队 STAND ALONE COMPLEX」`titleH 65`=2 行），属内容固有、非 chip 抖动。桌面 1440 全部 77px。320 同形。标题仍走既有 `line-clamp:2` 截断、无「露半截」、`scrollWidth==innerWidth` 无横向溢出。
+- 问题 2（勾选态双表达）：点击后行尾曾同时出现 `.mark`「想看/在看」文字（朱红 700）与 `.quickwant.on` 的朱红圆勾 ✓。**修法**：`rowHtml` 在 `opts.quickWant` 时不再输出 `.mark`（`var mark = opts.quickWant ? '' : …`），状态只由 chip 承担——未收藏「＋想看」/已收藏朱红圆勾 ✓（状态词仍在 `aria-label`/`title`），同一状态只出现一次。非 quickWant 视图（本季 / 我的番剧）的 `.mark` 行为不变。撤销后恢复「＋想看」（实测 390/320/1440：点击后 `marks:0,onChips:1`，撤销后 `on:false,label:"＋想看"`）。
+- 对比度（`npm run audit` 纸色主题 123 组去重组合全过，0 不达标）：chip 文字 `--ink`、描边 `--rule-field`（非文本≥3）、勾选态 `--vermilion` 6.9:1，未新增硬编码色（0）。命中区桌面 ≥24 / 触屏 ≥44。Tab roving 不变：仍只有 1 个 `.quickwant` 进 Tab 序列（`syncQuickTabs` 跟随 `.row-link` 的 tabIndex）。
+- verify 断言调整（235 不变，理由）：全库检索行收藏状态从 `.mark` 迁到 chip，两处断言随之改口径——① 「全库检索页显示已收藏状态标记」改为读取 `.quickwant.on` 的 `aria-label` 含「想看」；② 「只看已收藏可收窄并恢复列表」的「每行都有收藏标记」由 `querySelector('.mark')` 改为 `querySelector('.quickwant.on')`。「我的番剧」「番组表」的 `.mark` 断言不受影响（那两处仍输出 `.mark`）。
+- 门禁：`check-csp`（改内联脚本后 `--write` 同步哈希，2 内联脚本 OK）；`check-data` 问题 0；`npm test` PASS；`doctor` 46 通过 / 2 警告（未提交 + 缺 tag，发布前预期）/ 0 错误；`verify` **235/235**；`audit` 123/123。截图与实测：`frontend-opt/evidence/audit-round3-20261221/r6/`（`m390/m320/d1440` 的 `-all-list` / `-checked` / `-undone`，及 `m390-schedule` 对照）。
 
 ## 2026-12-21 R5-B 收口（全库检索行内快速「＋想看」）
 

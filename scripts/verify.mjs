@@ -346,12 +346,15 @@ await acquireBrowserLock({ label: 'verify' });
       input.dispatchEvent(new Event('input', { bubbles: true }));
       await wait(500);
       const row = document.querySelector('#grid .row[data-id="' + ${JSON.stringify(firstId)} + '"]');
-      const mark = row ? row.querySelector('.mark') : null;
+      // R6：全库检索行的收藏状态改由行尾 chip 承担（不再输出 .mark，避免双表达）。
+      // 已收藏态是 .quickwant.on，状态词仍在 aria-label / title 里，这里取它证明「已收藏=想看」。
+      const chip = row ? row.querySelector('.quickwant.on') : null;
+      const badge = chip && /想看/.test(chip.getAttribute('aria-label') || '') ? '想看' : (chip ? 'chip' : '');
       const pressed = document.querySelector('.navitem[data-tab="all"]').getAttribute('aria-pressed');
       input.value = '';
       input.dispatchEvent(new Event('input', { bubbles: true }));
       await wait(400);
-      return [pressed, mark ? mark.textContent.trim() : ''].join('|');
+      return [pressed, badge].join('|');
     })()`);
     check('全库检索页显示已收藏状态标记', allTabBadge === 'true|想看', allTabBadge);
 
@@ -1943,7 +1946,7 @@ await acquireBrowserLock({ label: 'verify' });
         expect > 0,
         btn.getAttribute('aria-pressed'),
         rows.length === expect,
-        rows.length > 0 && rows.every((r) => !!r.querySelector('.mark')),
+        rows.length > 0 && rows.every((r) => !!r.querySelector('.quickwant.on')),
         /(?:^|[#&])om=1(?:&|$)/.test(location.hash),
       ].join('|');
       btn.click();
