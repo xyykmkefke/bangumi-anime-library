@@ -2027,6 +2027,141 @@ await acquireBrowserLock({ label: 'verify' });
     })()`);
     check('方向键可在条目间移动焦点', navInfo === 'true|true|true', navInfo);
 
+    // ===== R8：全库检索行内「＋想看」chip 端到端行为 =====
+    // R5 落地 chip、R6 修折行锯齿，但 verify 之前只断言过 .mark（而 quickWant 行已不输出 .mark），
+    // 对 chip 的①加入 ②取消+撤销恢复 ③不误触打开详情 ④roving 只有 1 个 Tab 停靠点 + 基线无锯齿，
+    // 四类行为零覆盖。这里补 4 条真行为断言（每条都能真红，见各 check 注释的「构造失败条件」）。
+
+    // 先摆到全库检索的干净默认态：清搜索词、关掉任何已按下的快捷筛选，拿到 240 行。
+    const qwTarget = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      document.querySelector('.navitem[data-tab="all"]').click();
+      await wait(200);
+      const inp = document.getElementById('search');
+      if (inp.value) { inp.value = ''; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+      ['unseenBtn', 'watchingBtn', 'holdBtn', 'hideMineBtn', 'onlyMineBtn', 'highScoreBtn'].forEach((id) => {
+        const b = document.getElementById(id);
+        if (b && b.getAttribute('aria-pressed') === 'true') b.click();
+      });
+      await wait(500);
+      const rows = [...document.querySelectorAll('#grid .row.qw')];
+      const target = rows.find((r) => {
+        const c = r.querySelector('.quickwant');
+        return c && c.getAttribute('aria-pressed') === 'false';
+      });
+      return target ? target.dataset.id : '';
+    })()`);
+
+    // ① 加入：点第一行未收藏的 .quickwant → chip 变勾选态、aria-label 含「取消」、存储状态为想看。
+    //   失败条件：把 quickWant 分支恢复成输出 .mark 而不给 .quickwant.on / aria-pressed，或 quickWant() 写成不落库。
+    const qwAddInfo = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const id = ${JSON.stringify(qwTarget)};
+      const row = document.querySelector('#grid .row[data-id="' + id + '"]');
+      if (!row) return 'no-row';
+      const before = row.querySelector('.quickwant').getAttribute('aria-pressed');
+      row.querySelector('.quickwant').click();
+      await wait(300);
+      const row2 = document.querySelector('#grid .row[data-id="' + id + '"]');
+      const chip2 = row2 ? row2.querySelector('.quickwant') : null;
+      const on = chip2 ? chip2.classList.contains('on') : false;
+      const pressed = chip2 ? chip2.getAttribute('aria-pressed') : '';
+      const label = chip2 ? (chip2.getAttribute('aria-label') || '') : '';
+      const stored = JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')[id];
+      const status = stored && stored.s;
+      const detailOpen = !document.getElementById('program').hidden;
+      const hash = location.hash;
+      return [before, on, pressed, /取消/.test(label), status, detailOpen, hash].join('|');
+    })()`);
+    const qwAddParts = String(qwAddInfo).split('|');
+    check(
+      '行内想看：点击加入想看（chip 勾选态 + aria-label 含取消 + 存储为想看）',
+      qwAddParts[0] === 'false' && qwAddParts[1] === 'true' && qwAddParts[2] === 'true' &&
+        qwAddParts[3] === 'true' && qwAddParts[4] === 'want',
+      qwAddInfo,
+    );
+
+    // ③ 不误触开详情：点 chip 后详情面板仍 hidden、hash 未变成详情路由（#d=）。
+    //   失败条件：把 chip 的点击当成行点击（去掉 data-act 委托里的 return / 把 chip 做成 <a href="#d=…">）。
+    check(
+      '行内想看：点 chip 不误触打开详情',
+      qwAddParts[5] === 'false' && !/#d=/.test(qwAddParts[6] || ''),
+      `detailHidden=${qwAddParts[5]} hash=${qwAddParts[6]}`,
+    );
+
+    // ② 取消 + 撤销恢复：再点一次回到未收藏态（aria-pressed=false 且文案回到「＋想看」），
+    //   再点 toast 里的撤销 → 又变回勾选态。
+    //   失败条件：把 quickWant() 已收藏分支写成「只渲染不落库」或 toast 撤销回调不 restore，则第二段变红。
+    const qwCancelInfo = await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const id = ${JSON.stringify(qwTarget)};
+      const row = document.querySelector('#grid .row[data-id="' + id + '"]');
+      if (!row) return 'no-row';
+      row.querySelector('.quickwant').click();
+      await wait(300);
+      const row2 = document.querySelector('#grid .row[data-id="' + id + '"]');
+      const chip2 = row2 ? row2.querySelector('.quickwant') : null;
+      const pressedOff = chip2 ? chip2.getAttribute('aria-pressed') : '';
+      const textOff = chip2 ? chip2.textContent : '';
+      const gone = !JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')[id];
+      const undo = document.getElementById('toastAct');
+      if (undo) undo.click();
+      await wait(350);
+      const row3 = document.querySelector('#grid .row[data-id="' + id + '"]');
+      const chip3 = row3 ? row3.querySelector('.quickwant') : null;
+      const pressedUndo = chip3 ? chip3.getAttribute('aria-pressed') : '';
+      const back = !!JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')[id];
+      return [pressedOff, /想看/.test(textOff), gone, pressedUndo, back].join('|');
+    })()`);
+    check(
+      '行内想看：再点取消并可撤销恢复',
+      qwCancelInfo === 'false|true|true|true|true',
+      qwCancelInfo,
+    );
+
+    // ④ roving（全库 240 行只有 1 个 chip 带 tabindex=0，其余 -1）+ 基线无锯齿
+    //   （前 20 行 chip 的 top 相邻差 max-min ≤ 4px）。chip 绝对定位在行右上角（top:8），
+    //   其 top 差 = 行间距；若 chip 回退成 flow 内元素，长标题行会把 chip 挤到第二行 → top 跳变。
+    //   失败条件：删掉 syncQuickTabs（roving 全变 -1 或全 0）；或回退 R6 的绝对定位 → 基线锯齿变红。
+    const qwGeoInfo = await cdp.evaluate(`(() => {
+      const chips = [...document.querySelectorAll('#grid .row.qw .quickwant')];
+      const tab0 = chips.filter((c) => c.getAttribute('tabindex') === '0').length;
+      const tabm1 = chips.filter((c) => c.getAttribute('tabindex') === '-1').length;
+      const tops = [...document.querySelectorAll('#grid .row.qw')].slice(0, 20).map((r) => {
+        const c = r.querySelector('.quickwant');
+        return c ? c.getBoundingClientRect().top : null;
+      }).filter((v) => v !== null);
+      let maxDiff = 0, minDiff = Infinity;
+      for (let i = 1; i < tops.length; i += 1) {
+        const d = tops[i] - tops[i - 1];
+        if (d > maxDiff) maxDiff = d;
+        if (d < minDiff) minDiff = d;
+      }
+      const span = tops.length > 1 ? (maxDiff - minDiff) : 999;
+      return [chips.length, tab0, tabm1, tops.length, span.toFixed(1)].join('|');
+    })()`);
+    const qwGeo = String(qwGeoInfo).split('|');
+    check(
+      '行内想看：roving 只留 1 个 Tab 停靠点 + 前 20 行基线无锯齿',
+      qwGeo[0] === '240' && qwGeo[1] === '1' && qwGeo[2] === String(Number(qwGeo[0]) - 1) &&
+        Number(qwGeo[4]) <= 4,
+      qwGeoInfo,
+    );
+
+    // 收尾：把目标行恢复成未收藏态，让「我的番剧」回到本块之前的集合，
+    // 否则这条刚加入的「想看」会排进 STATUS_ORDER 第一组、抢占后续用例的 rows[0]。
+    await cdp.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const id = ${JSON.stringify(qwTarget)};
+      const row = document.querySelector('#grid .row[data-id="' + id + '"]');
+      const chip = row && row.querySelector('.quickwant');
+      if (chip && chip.getAttribute('aria-pressed') === 'true') {
+        chip.click();
+        await wait(250);
+      }
+      return true;
+    })()`);
+
     // 节目单内上一部 / 下一部：按当前筛选结果顺序移动
     const detailNavInfo = await cdp.evaluate(`(() => {
       document.querySelector('.navitem[data-tab="all"]').click();

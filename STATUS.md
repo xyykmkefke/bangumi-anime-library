@@ -7,6 +7,7 @@
 
 ## 当前进度
 
+- [x] 2026-12-22 R8 补测：行内「＋想看」chip 此前只被断言过 `.mark`（而 quickWant 行已不输出 `.mark`），对加入/取消/撤销/焦点/几何零覆盖。本轮补 4 条端到端断言（加入、取消+撤销恢复、不误触开详情、roving 只留 1 个 Tab 停靠点 + 前 20 行 chip 基线无锯齿），断言均可真红（verify 235→239/239，截图 `frontend-opt/evidence/ux-walkthrough-20261222/r8-bg/`）。
 - [x] 2026-12-22 R6 收口：全库检索行内「＋想看」chip 绝对定位到行右上角，消除长标题行被 `margin-left:auto` 挤到第二行导致的锯齿行高；勾选态去掉 `.mark` 双表达（状态只由 chip 承担）。本季七栏 / 我的番剧零改动（verify 235/235，截图 `frontend-opt/evidence/audit-round3-20261221/r6/`）。
 - [x] 2026-12-21 R5-B 收口：全库检索（`#grid`）行内快速「＋想看」三态 chip（未收藏「＋想看」/已收藏朱红勾选可取消，点击带 toast + 8000ms 撤销）；本季七栏番组表与「我的番剧」不受影响（verify 235/235，截图 `frontend-opt/evidence/audit-round3-20261221/r5b/`）。
 - [x] 2026-12-21 R4-F 收口：栏头减重（顶边归零、只留底边 1px）、页脚左对齐 + 版本行尾 + `│` 分隔、toast 2000ms / 撤销 8000ms、无结果空态对齐 sibling（verify 235/235，截图 `frontend-opt/evidence/audit-round3-20261221/r4f/`）。
@@ -14,6 +15,18 @@
 - [x] v1.6.78 设计升级 1：放送周刊编辑感（gap 14 / 移动工具条 / 栏头朱红刻线，APCA 0/953）。
 - [x] v1.6.77 商业质感试点 Phase 3（视觉 P0–P2 + 体验 UX-01…32）：对比度、原生 select 重绘、命中区、hover 收进细指针媒体查询、硬编码色归零、筛选折叠、IME 组词守卫、分帧渲染。
 - [x] 2026-12-21 现代克制改版（规范 `frontend-opt/specs/modern-ux-20261221.md` §3.5）。
+
+## 2026-12-22 R8 补测（行内「＋想看」chip 的真行为断言）
+
+- 缺口：R5 落地…的 chip 在 R6 修过折行锯齿，但 `verify` 只查 `.mark`（quickWant 行已不输出 `.mark`），chip 的**加入 / 取消 / 撤销 / 焦点 / 几何**完全没断言。本轮在 `scripts/verify.mjs` 补 4 条真行为断言。
+- ① 加入：切到全库检索干净 240 行，取第一行未收藏 `.quickwant` 点击 → 断言 `aria-pressed="true"`、chip 含 `.on`、`aria-label` 含「取消」、`localStorage` 对应 entry `s==='want'`。**构造失败**：把 `quickWant` 分支恢复成只输出 `.mark`（不给 `.quickwant.on`/`aria-pressed`），或 `quickWant()` 写成不落库 → 变红。
+- ② 取消 + 撤销恢复：再点一次 → 断言 `aria-pressed="false"` 且文案回到「＋想看」、entry 已移除；点 toast「撤销」→ 断言又变 `aria-pressed="true"` 且 entry 回来。**构造失败**：把 `quickWant()` 已收藏分支写成只渲染不落库，或 toast 撤销回调不 `restoredEntry` → 第二段变红。
+- ③ 不误触开详情：点 chip 后断言详情面板 `#program` 仍 `hidden`、`location.hash` 未变成 `#d=` 详情路由。**构造失败**：去掉 `data-act` 委托里的 `return`（落到行点击 `openDetail`），或把 chip 改成 `<a href="#d=…">` → 变红。
+- ④ roving + 基线：断言全库 240 行里带 `tabindex="0"` 的 chip 恰 1 个、其余 239 个为 `-1`（roving 跟 `.row-link` 走）；并断言前 20 行 chip 的 `getBoundingClientRect().top` 相邻差 **max-min ≤ 4px**（chip 绝对定位在行右上角 `top:8`，其 top 差即行间距；桌面 1440 实测 `span=0.0` 全部 77px）。**构造失败**：删掉 `syncQuickTabs`（roving 全 -1 或全 0）；或回退 R6 的绝对定位（chip 回 flow，长标题行把它挤到第二行 → top 跳变、span 增大）→ 变红。
+- 口径说明：基线取 **chip 自身 top 差**而非行高差——chip 绝对定位后其 top 直接反映「chip 基线是否跳」，比行高更贴合「锯齿」现象；桌面视口下 240 行实测零锯齿（0.0px），长标题行因 `line-clamp:2` + 封面 60px 主导行高，不再带来行高抖动。
+- 5 态核对（只读）：`want/doing/hold/done/drop`（想看/在看/搁置/看完/弃番）在 `.mark`（`rowHtml` 用 `STATUS[entry.s]`）、分组（`mineGroupsHtml` 遍历 `STATUS_ORDER`）、状态面板（`statusOpts` 遍历 `STATUS_ORDER`）、筛选（`holdBtn` + `state.status` 过滤）、导出（CSV/MD 用 `STATUS[e.s]`）五处**均含 `hold`，无缺失**，本轮无需补源码。
+- 收尾：目标行点击 chip 复位成未收藏，避免新加入的「想看」排进 `STATUS_ORDER` 首组抢占后续用例的 `rows[0]`（否则会误伤「行内可直接输入已看集数」）。
+- 门禁：`check-csp` OK（2 内联脚本，未改内联脚本）；`check-data` 问题 0；`npm test` PASS；`doctor` 46 通过 / 2 警告（未提交 + 缺 tag，发布前预期）/ 0 错误；`verify` **239/239**。截图：`frontend-opt/evidence/ux-walkthrough-20261222/r8-bg/`（`r8-1-added` / `r8-2-undone` / `r8-3-rows-baseline`）。
 
 ## 2026-12-22 R6 收口（行内「＋想看」chip 绝对定位 / 勾选态去双表达）
 
