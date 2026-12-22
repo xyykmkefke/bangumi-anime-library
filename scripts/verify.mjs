@@ -2240,15 +2240,19 @@ await acquireBrowserLock({ label: 'verify' });
       const icon = document.querySelector('link[rel="apple-touch-icon"]');
       const capable = document.querySelector('meta[name="apple-mobile-web-app-capable"]');
       const bar = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
-      const themeColor = document.querySelector('meta[name="theme-color"]');
+      const themeColors = Array.from(document.querySelectorAll('meta[name="theme-color"]'));
       const types = [];
       for (const href of ['icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png']) {
         const res = await fetch(href);
         types.push(res.ok ? res.headers.get('content-type') : 'fail');
       }
-      // 改版后只有纸色一套主题：状态栏样式与 theme-color 都是固定值，不再跟随明暗
+      // 浅 + 暗双矩阵：浅色取 #f4f1ea（无 media 或 media=light），暗色取 #16150f 且 media 含 (prefers-color-scheme: dark)。
+      // 状态栏样式保持 default（两模式通用）。用 includes 而非正则，避开 CDP evaluate 模板字符串里 \s 被吞的坑。
+      const darkMedia = (m) => (m.getAttribute('media') || '').includes('dark');
+      const isLight = (m) => m.getAttribute('content') === '#f4f1ea' && !darkMedia(m);
+      const isDark = (m) => m.getAttribute('content') === '#16150f' && darkMedia(m);
       const barOk = bar && bar.getAttribute('content') === 'default' &&
-        themeColor && themeColor.getAttribute('content') === '#f4f1ea';
+        themeColors.some(isLight) && themeColors.some(isDark);
       return [
         barOk ? 'ok' : 'bad',
         icon ? icon.getAttribute('href') : '',
@@ -6436,6 +6440,107 @@ await acquireBrowserLock({ label: 'verify' });
         epUndoRes.undoT === epUndoRes.afterT,
       epUndoOut,
     );
+
+    // ---- 本季番组表瓦片「＋1」入口（v1.6.80）----
+    // 缺陷：epminus/epinput/epplus 只在「我的番剧」行内与节目单存在，本季番组表的瓦片里没有任何
+    // 集数控件——用户看周表想更新进度必须切 tab 逐行找。这里补入口并验两条真行为：
+    //   ① 瓦片存在 ＋1，点击走 changeEp 使该番 ep+1，且瓦片上的计数文本同步（3/12 → 4/12）；
+    //   ② 瓦片绝对定位不破密度：桌面七栏一屏 8 条、行节距仍 79。
+    // 失败条件（怎么证明会真红）：删掉 tileplus 分支 → 没有 .ep-ready 行（no-ready-row）；
+    //   把点击改成不调 changeEp → afterEp 仍为 3；计数不接 ep → beforeCount/afterCount 不匹配；
+    //   把 ＋1 做成流内元素撑高行高 → pitch != 79；误加常显列/改栅格 → firstCol != 8。
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
+    });
+    await sleep(400);
+    // 先在本季表里挑第一条读 id/总话数，种 ep=3 的在看条目，再刷新到本季表操作
+    const schedSeed = await cdp.evaluate(`(() => new Promise((resolve) => {
+      const nav = document.querySelector('.navitem[data-tab="season"]');
+      if (nav) nav.click();
+      setTimeout(() => {
+        const row = document.querySelector('#schedule .row');
+        if (!row) { resolve(JSON.stringify({ err: 'no-sched-row' })); return; }
+        const id = row.dataset.id;
+        const list = (window.__searchProbe && typeof window.__searchProbe.data === 'function') ? window.__searchProbe.data() : window.ANIME_DATA;
+        const item = (list || []).find((x) => String(x.i) === id);
+        const total = item ? Number(item.e) || 0 : 0;
+        const now = Date.now();
+        localStorage.setItem('yuc_my_anime_v1', JSON.stringify({ [id]: { s: 'doing', t: now, ep: 3, u: now } }));
+        resolve(JSON.stringify({ id, total }));
+      }, 500);
+    }))()`).catch((e) => JSON.stringify({ err: e.message }));
+    let schedSeedRes = {};
+    try { schedSeedRes = JSON.parse(schedSeed); } catch {}
+    let schedPillOut = schedSeed;
+    if (schedSeedRes.id && !schedSeedRes.err) {
+      await cdp.send('Page.reload');
+      for (let i = 0; i < 120; i += 1) {
+        if (await cdp.evaluate('window.__FULL_DATA_READY === true').catch(() => false)) break;
+        await sleep(200);
+      }
+      schedPillOut = await cdp.evaluate(`(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const nav = document.querySelector('.navitem[data-tab="season"]');
+        if (nav) nav.click();
+        for (let i = 0; i < 80; i += 1) {
+          if (document.querySelector('#schedule .row.ep-ready')) break;
+          await wait(100);
+        }
+        await wait(300);
+        const row = document.querySelector('#schedule .row.ep-ready');
+        if (!row) return JSON.stringify({ err: 'no-ready-row' });
+        const id = row.dataset.id;
+        const btn = row.querySelector('.tileplus');
+        if (!btn) return JSON.stringify({ err: 'no-tileplus' });
+        const aria = btn.getAttribute('aria-label');
+        // 密度：首栏全部行 + 行节距（桌面七栏；一屏 8 条 = 首栏 8 行且 8×79<900 全可见）
+        const col = document.querySelector('#schedule .col .rows');
+        const colRows = col ? [].slice.call(col.querySelectorAll('.row')) : [];
+        const tops = colRows.map((r) => r.getBoundingClientRect().top);
+        const pitch = tops.length > 1 ? Math.round(tops[1] - tops[0]) : 0;
+        const firstCol = colRows.length;
+        // 重叠：＋1 与标题 / 评分 / 话数（getBoundingClientRect 判交叠）
+        const rect = (el) => (el ? el.getBoundingClientRect() : null);
+        const inter = (a, b) => !!(a && b) && !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+        const br = rect(btn);
+        const titleR = rect(row.querySelector('.row-title'));
+        const items = [].slice.call(row.querySelectorAll('.row-num .m-item'));
+        const scoreR = rect(items[0]);
+        const epsR = rect(items[1]);
+        const overlaps = inter(br, titleR) || inter(br, scoreR) || inter(br, epsR);
+        const hitW = br ? Math.round(br.width) : 0;
+        const hitH = br ? Math.round(br.height) : 0;
+        const beforeCount = row.querySelector('.tileep-count') ? row.querySelector('.tileep-count').textContent : null;
+        const beforeEp = (JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')[id] || {}).ep;
+        btn.click();
+        await wait(320);
+        const row2 = document.querySelector('#schedule .row[data-id="' + id + '"]');
+        const afterCount = row2 && row2.querySelector('.tileep-count') ? row2.querySelector('.tileep-count').textContent : null;
+        const afterEp = (JSON.parse(localStorage.getItem('yuc_my_anime_v1') || '{}')[id] || {}).ep;
+        return JSON.stringify({ id, aria, beforeCount, afterCount, beforeEp, afterEp, firstCol, pitch, overlaps, hitW, hitH });
+      })()`).catch((e) => JSON.stringify({ err: e.message }));
+    }
+    let sres = {};
+    try { sres = JSON.parse(schedPillOut); } catch {}
+    const cntOk = schedSeedRes.total > 0
+      ? (sres.beforeCount === '3/' + schedSeedRes.total && sres.afterCount === '4/' + schedSeedRes.total)
+      : (sres.beforeCount === '3' && sres.afterCount === '4');
+    check(
+      '本季番组表瓦片「＋1」点击后 ep+1 且瓦片计数同步更新',
+      !!schedSeedRes.id && !schedSeedRes.err && !sres.err &&
+        /看到第 3 话，\+1/.test(sres.aria || '') &&
+        sres.beforeEp === 3 && sres.afterEp === 4 && cntOk &&
+        sres.hitW >= 24 && sres.hitH >= 24 && sres.overlaps === false,
+      schedPillOut,
+    );
+    check(
+      '本季番组表一屏 8 条 / 行节距 79 未变（瓦片加 ＋1 不破密度）',
+      !sres.err && sres.firstCol === 8 && sres.pitch === 79,
+      JSON.stringify({ firstCol: sres.firstCol, pitch: sres.pitch }),
+    );
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_deleted_v1'); true");
+    await sleep(200);
 
     // 同步状态常驻按钮：未配置时显示「仅本机」，点击打开云同步设置
     const syncStateBtn = await cdp.evaluate(`(async () => {

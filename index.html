@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-EPESm+w/uyNmLtN+gIStKTSyYt5AcTXvz9opmWI5tUY=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-lJRaIgQrB6nyGJyDJ0S+pv0xkX2+eGq4NOgoZtN3cYI=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -22,6 +22,7 @@
 <link rel="dns-prefetch" href="https://gcore.jsdelivr.net">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#f4f1ea">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#16150f">
 <meta name="version" content="1.6.79">
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -39,7 +40,10 @@
         <button class="navitem" type="button" data-tab="all" aria-pressed="false">全库检索</button>
       </nav>
       <div class="toolbar" id="toolbar" role="group" aria-label="工具">
-        <button class="tool" type="button" data-tool="sync">云同步</button>
+        <button class="tool tool-search" type="button" id="headerSearchBtn" data-tool="search" aria-label="搜索番剧" title="搜索番剧（/ 或 Ctrl/⌘+K）">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+        </button>
+        <button class="tool" type="button" data-tool="sync" aria-label="同步我的收藏（只同步你的收藏与观看进度，不影响番表数据）" title="同步我的收藏：只同步你的收藏与观看进度；番表数据是随版本打包的镜像快照，不参与同步">同步收藏</button>
         <button class="tool" type="button" data-tool="settings">设置</button>
         <details class="more" id="toolMore">
           <summary class="tool more-sum">更多</summary>
@@ -95,7 +99,7 @@
         <button class="btn" id="exportCsv" hidden>导出 CSV</button>
         <button class="btn" id="exportMd" hidden>导出 Markdown</button>
         <button class="btn" id="importBtn" hidden>导入备份</button>
-        <button class="btn" id="syncBtn" hidden>云同步</button>
+        <button class="btn" id="syncBtn" hidden>同步收藏</button>
       </div>
 
       <div class="bulkbar" id="bulkBar" hidden>
@@ -146,6 +150,12 @@
         <!-- 结果数变化要让读屏感知：输入关键词后从 240 变成 3，纯文本节点是静默的，
              读屏用户会以为「没反应」。只包住数字与说明文字。 -->
         <span id="resultLive" role="status" aria-live="polite" aria-atomic="true"><b id="resultCount">0</b><span id="resultLabel"></span></span>
+        <!-- 数据快照徽标：只在「全库」检索视图出现，本季番组表 / 我的番剧下 hidden（见 render 内 isAll 门控）。
+             放在 aria-live 之外：它是静态来源说明，若落在 resultLive 里，每次重排都会被读屏念一遍。
+             日期由 renderDataUpdated() 与页脚 #dataUpdated 同源填充，永不二次读 META。 -->
+        <span class="snapshot-badge" id="snapshotBadge" title="镜像快照，非官网实时数据" hidden>
+          快照 <time id="snapshotDate" datetime="">—</time><span class="snapshot-age"></span><span class="snapshot-src"> · Bangumi</span>
+        </span>
       </div>
 
       <div class="schedule" id="schedule" tabindex="-1" aria-busy="true"></div>
@@ -198,7 +208,7 @@
   <div class="help-panel" role="dialog" aria-modal="true" aria-label="键盘快捷键">
     <h2>键盘快捷键</h2>
     <ul>
-      <li><kbd>/</kbd><span>聚焦搜索框</span></li>
+      <li><kbd>/</kbd><kbd>Ctrl</kbd><kbd>K</kbd><span>聚焦搜索框；在任意页会自动切到「全库检索」（Mac 用 ⌘+K）</span></li>
       <li><kbd>←</kbd><kbd>→</kbd><span>番组表翻版；节目单内切换上一部 / 下一部</span></li>
       <li><kbd>↑</kbd><kbd>↓</kbd><span>在条目间移动焦点</span></li>
       <li><kbd>Enter</kbd><span>打开当前聚焦的番剧</span></li>
@@ -235,7 +245,7 @@
         <button type="button" data-motion="reduced">减少</button>
       </div>
     </div>
-    <p class="hint">当前：字号<span id="curFont">标准</span> · 密度<span id="curDensity">标准</span> · 动效<span id="curMotion">标准</span>。设置只保存在本机，不参与云同步。</p>
+    <p class="hint">当前：字号<span id="curFont">标准</span> · 密度<span id="curDensity">标准</span> · 动效<span id="curMotion">标准</span>。设置只保存在本机，不参与收藏同步。</p>
     <p class="hint" id="storageHint">存储：检测中…</p>
     <div class="settings-actions">
       <button class="btn" id="settingsReset" type="button">恢复默认</button>
@@ -246,9 +256,9 @@
 
 <div class="help" id="syncModal" hidden>
   <div class="help-mask" id="syncMask"></div>
-  <div class="help-panel sync-panel" role="dialog" aria-modal="true" aria-label="云同步设置">
-    <h2>云同步（GitHub Gist）</h2>
-    <p class="sync-desc">用一个只包含 <code>gist</code> 权限的 Token，把追番清单存进你的私有 Gist，多台设备打开时自动合并。</p>
+  <div class="help-panel sync-panel" role="dialog" aria-modal="true" aria-label="收藏同步设置">
+    <h2>同步收藏（GitHub Gist）</h2>
+    <p class="sync-desc">这里只同步<strong>你的收藏与观看进度</strong>：把它们存进你的私有 Gist，多台设备打开时自动合并。番表数据（本季番组表 / 全库条目）是随版本打包的镜像快照，<strong>不参与同步</strong>。用一个只包含 <code>gist</code> 权限的 Token 即可。</p>
     <label class="sync-label" for="gistToken">访问令牌</label>
     <input class="sync-input" id="gistToken" type="password" placeholder="github_pat_... 或 ghp_..." autocomplete="off" spellcheck="false">
     <label class="sync-label" for="gistId">Gist ID（留空则自动创建）</label>
@@ -579,7 +589,7 @@
   // 单独记账而不复用 saveFailedAt：删除标记与清单本体是两个键，共用一条提示时
   // 「A 写失败、B 写成功」会把提示撤掉，而 A 的数据其实已经丢了。
   var delFailedAt = 0;
-  var DEL_WARN_TEXT = '删除记录暂时无法保存：已删掉的条目可能在下次云同步时被拉回来。请稍后重试，或导出备份确认结果。';
+  var DEL_WARN_TEXT = '删除记录暂时无法保存：已删掉的条目可能在下次收藏同步时被拉回来。请稍后重试，或导出备份确认结果。';
 
   function persistDeleted() {
     if (!canStore) {
@@ -740,7 +750,7 @@
       // 墓碑写失败是另一种失败：清单本体写进去了（记录确实从磁盘上没了），
       // 只是「我删过它」这个凭证没留下。后果延迟出现——下次云同步把它拉回来。
       // 所以文案不能说「未保存」（那会让人以为没删掉），而要说清「删了但没记住」。
-      msg = msg + '（删除标记未保存：下次云同步可能把这条拉回来，请稍后重试或导出备份确认）';
+      msg = msg + '（删除标记未保存：下次收藏同步可能把这条拉回来，请稍后重试或导出备份确认）';
       action = null;
     }
     // 撤销窗口期内的**后台**提示排队，等窗口结束再显示。
@@ -1894,6 +1904,23 @@
             ' aria-label="增加一话">＋</button>' +
         '</span>'
       : '';
+    // 本季番组表瓦片内的「＋1」入口与进度计数：点击走 changeEp(id, 1)，与「我的番剧」行内、
+    // 节目单（data-epd）共用同一 entry.ep 字段与写入链路，不新建任何存储 key。
+    // 只对已收藏（entry 存在）的番给入口——未收藏的番没有 ep 可加，也不该在只读周表里凭空建条目；
+    // 细调（−1 / 直接输入）仍走节目单，瓦片保持干净，不加 −1 / 输入框。
+    var tileplus = '';
+    var tileDone = total > 0 && ep >= total;
+    if (opts.schedule && entry) {
+      // 计数替换瓦片右侧原本的状态标记（在看/看完）：本季表里「已看 3/12」比「在看」更有信息量，
+      // 且它是 .row-meta 的 flex 兄弟（mark 有 margin-left:auto 恒钉右侧），不会被 meta 的
+      // overflow 裁掉，也不与评分/话数重叠。调最近一话后 render 重跑 rowHtml，计数自动同步。
+      mark = '<span class="mark tileep-count" title="已看 ' + ep + (total ? ' / ' + total : '') + ' 话">' +
+        ep + (total ? '/' + total : '') + '</span>';
+      tileplus = '<button class="tileplus" type="button" data-act="tileplus" tabindex="-1"' +
+        (tileDone ? ' disabled aria-disabled="true"' : '') +
+        ' aria-label="看到第 ' + ep + ' 话，+1" title="看到第 ' + ep + ' 话，+1">' +
+        '<span class="tp-glyph" aria-hidden="true">＋1</span></button>';
+    }
     // 全库检索行内的快速「＋想看」：只有 opts.quickWant 传入的列表分支（全库检索）才有。
     // 未收藏 → 「＋想看」；已收藏（想看/在看/看完/弃番）→ 勾选态「✓」，
     // 状态文字已由行内的 .mark 承担（不想看到「想看 想看」两遍），这里只留一个可切换的勾。
@@ -1922,12 +1949,14 @@
       : '';
     // 插值处一律过 escapeHtml：id 实际全是数字，但「当前数据恰好干净」不是保证。
     // qw：quickWant 行加标记类，供 CSS 把 chip 绝对定位到行右上角（脱离 flex 流，消除折行锯齿）。
-    return '<div class="row' + (selected ? ' selected' : '') + (opts.quickWant ? ' qw' : '') + '" data-id="' + escapeHtml(id) + '">' +
+    return '<div class="row' + (selected ? ' selected' : '') + (opts.quickWant ? ' qw' : '') +
+      (opts.schedule && entry ? ' ep-ready' : '') + '" data-id="' + escapeHtml(id) + '">' +
       '<span class="thumb" data-glyph="' + escapeHtml(coverGlyph(titleText)) + '" data-ph="' + coverTone(x, opts.axis || 's') + '">' +
         (x.img ? '<img loading="lazy" decoding="async" referrerpolicy="no-referrer" src="' + escapeHtml(x.img) + '"' +
           (coverSrcset(x.img) ? ' srcset="' + coverSrcset(x.img) + '" sizes="44px"' : '') +
           ' alt="">' : '') +
       '</span>' +
+      tileplus +
       '<span class="row-main">' +
         '<a class="row-link row-title" href="#d=' + escapeHtml(id) + '" title="' + escapeHtml(fullTitle) + '">' + title + '</a>' +
         (sub ? '<span class="row-sub" title="' + escapeHtml(x.n) + '">' + sub + '</span>' : '') +
@@ -1961,7 +1990,7 @@
     return '<section class="col" aria-label="' + WEEK_FULL[i] + '">' +
       '<h3 class="col-head"><span class="wd">' + WEEK_COLS[i] + '<i class="wd-full">·' + WEEK_FULL[i] + '</i></span><span class="n">' + items.length + '</span></h3>' +
       '<div class="rows">' +
-      (items.length ? items.map(function (x) { return rowHtml(x, { axis: 'w' }); }).join('') : '<p class="col-empty">无</p>') +
+      (items.length ? items.map(function (x) { return rowHtml(x, { axis: 'w', schedule: true }); }).join('') : '<p class="col-empty">无</p>') +
       '</div></section>';
   }
 
@@ -1981,7 +2010,7 @@
         '<span class="unset-note">占本季 ' + pct + '%</span>' +
         '<span class="n">' + n + '</span>' +
       '</h3>' +
-      '<div class="rows" id="unsetRows" hidden>' + unset.map(function (x) { return rowHtml(x, { axis: 'w' }); }).join('') + '</div></section>';
+      '<div class="rows" id="unsetRows" hidden>' + unset.map(function (x) { return rowHtml(x, { axis: 'w', schedule: true }); }).join('') + '</div></section>';
   }
 
   // part === 1 只给前 4 栏，part === 2 给后 3 栏 + 星期未定，都不传则是完整一份
@@ -2183,7 +2212,7 @@
     // 出错时的完整说明放进 title：按钮只留短状态，详情（限流、权限等）仍可读到
     el.title = (tone === 'err' && syncHint.tone === 'err' && syncHint.text)
       ? syncHint.text
-      : (configured ? text : '点击设置云同步');
+      : (configured ? text : '点击设置收藏同步');
   }
 
   // 保存筛选视图已随「取消视图切换」一并取消（宪章第 2 节），yuc_views_v1 不再读写
@@ -2309,9 +2338,9 @@
     }
   }
 
-  // 让每行的 .quickwant 的 tabIndex 跟随同一行 .row-link 的 tabIndex（0 才可 Tab）。
+  // 让每行的 .quickwant / .tileplus 的 tabIndex 跟随同一行 .row-link 的 tabIndex（0 才可 Tab）。
   function syncQuickTabs(root) {
-    var chips = root.querySelectorAll('.quickwant');
+    var chips = root.querySelectorAll('.quickwant, .tileplus');
     for (var i = 0; i < chips.length; i += 1) {
       var row = chips[i].closest('.row');
       var link = row ? row.querySelector('.row-link') : null;
@@ -2358,7 +2387,7 @@
         var box = el.querySelector('.col.unset .rows');
         if (box && mid < g.unset.length) {
           box.insertAdjacentHTML('beforeend',
-            g.unset.slice(mid).map(function (x) { return rowHtml(x, { axis: 'w' }); }).join(''));
+            g.unset.slice(mid).map(function (x) { return rowHtml(x, { axis: 'w', schedule: true }); }).join(''));
         }
       }
       if (html) {
@@ -2483,6 +2512,9 @@
     }
     $('resultCount').textContent = countText;
     $('resultLabel').textContent = labelText;
+    // 快照徽标只在「全库」视图露出：本季番组表 / 我的番剧下隐藏，避免挤占七栏表头与分组栏头。
+    var snapshotBadge = $('snapshotBadge');
+    if (snapshotBadge) snapshotBadge.hidden = !isAll;
 
     if (isSeason) {
       // 内容指纹：列表 key + 清单版本（增删改收藏会 bump mapRev）+ 条目 id 序列。
@@ -2526,7 +2558,7 @@
           if (Object.keys(myMap).length) {
             emptyEl.innerHTML = SHELF_HTML +
               '<b>收藏里有 ' + Object.keys(myMap).length + ' 条记录不在当前数据库中</b>' +
-              '<span class="empty-text">多来自云同步或旧备份里已被移除的条目，暂时无法展示。</span>' +
+              '<span class="empty-text">多来自收藏同步或旧备份里已被移除的条目，暂时无法展示。</span>' +
               '<button class="btn" id="exportGhostBtn" type="button">导出备份核对</button>';
           } else {
             emptyEl.innerHTML = SHELF_HTML +
@@ -3150,6 +3182,7 @@
     else if (act === 'export-md') $('exportMd').click();
     else if (act === 'import') $('importBtn').click();
     else if (act === 'sync') $('syncBtn').click();
+    else if (act === 'search') openHeaderSearch();
     else if (act === 'settings') openSettings();
     else if (act === 'check-update') checkUpdate();
     else if (act === 'help') { if (btn.id !== 'helpBtn') $('helpBtn').click(); }
@@ -3187,6 +3220,22 @@
     bulkSel = Object.create(null);
     syncControls();
     render();
+  }
+
+  // 页头全局搜索入口的落点：不改 tab 信息架构，只是「切到全库检索并把光标送进搜索框」。
+  // 本季番组表 / 我的番剧 / 全库检索三个 tab 原样保留，搜索框仍住在「检索栏」里。
+  function openHeaderSearch() {
+    if (state.tab !== 'all') setTab('all');
+    var focusSearch = function () {
+      if (!$('searchbar').hidden && searchEl) {
+        searchEl.focus();
+        // 已有历史词时整体选中，直接输入即可覆盖，不必先手动清空
+        if (searchEl.value && searchEl.select) searchEl.select();
+      }
+    };
+    // render() 是同步的，searchbar.hidden 已即时更新；再补一帧兜底极端时序
+    focusSearch();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focusSearch);
   }
 
   $('loadMoreBtn').addEventListener('click', function () {
@@ -3323,6 +3372,13 @@
       searchEl.blur();
       return;
     }
+    if (e.key === 'Escape') {
+      // 空值且无历史面板：直接失焦，把焦点还给页面。
+      // 页头搜索入口把光标送进来后，Esc 至少要能退出——否则键盘用户被困在输入框里。
+      e.preventDefault();
+      searchEl.blur();
+      return;
+    }
     if (e.key === 'Enter') {
       if (histIndex >= 0 && searchHist[histIndex]) {
         e.preventDefault();
@@ -3411,6 +3467,7 @@
       var actIndex = [].indexOf.call(listRoot.querySelectorAll('.row'), actRow);
       if (kind === 'toggle') toggleMine(actId);
       else if (kind === 'quickwant') quickWant(actId);
+      else if (kind === 'tileplus') changeEp(actId, 1);
       else if (kind === 'epplus') changeEp(actId, 1);
       else if (kind === 'epminus') changeEp(actId, -1);
       else if (kind === 'select') {
@@ -3863,11 +3920,15 @@
       $('helpClose').focus();
       return;
     }
-    if (e.key === '/' && !typing) {
-      // 番组表没有检索栏：这时按 / 不该把焦点交给一个看不见的输入框
+    // 搜索快捷键：/ 或 Ctrl/⌘+K。番组表没有检索栏时不再静默无反应——
+    // 直接切到「全库检索」并把光标送进搜索框（与页头搜索图标同一落点）。
+    if (!typing && (e.key === '/' || ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')))) {
+      e.preventDefault();
       if (!$('searchbar').hidden) {
-        e.preventDefault();
         searchEl.focus();
+        if (searchEl.value && searchEl.select) searchEl.select();
+      } else {
+        openHeaderSearch();
       }
       return;
     }
@@ -4857,10 +4918,10 @@
       markBackup();
       if (cfgSaved) {
         setSyncStatus('已同步 ' + fmtTime(cfg.lastSync), 'ok');
-        if (!silent) toast('云同步完成', null, { quiet: true });
+        if (!silent) toast('收藏同步完成', null, { quiet: true });
       } else {
         setSyncStatus('本次同步成功，但令牌未能保存到本机（刷新后需重新填写）', 'err');
-        if (!silent) toast('云同步完成，但令牌没能保存：刷新后需要重新填写', null, { quiet: true });
+        if (!silent) toast('收藏同步完成，但令牌没能保存：刷新后需要重新填写', null, { quiet: true });
       }
       return true;
     }).catch(function (err) {
@@ -4919,7 +4980,7 @@
     syncNow(false);
   });
   $('syncDisconnectBtn').addEventListener('click', function () {
-    if (!confirm('断开云同步？已保存的 Gist 不会被删除。')) return;
+    if (!confirm('断开收藏同步？已保存的 Gist 不会被删除。')) return;
     clearSyncRetry();
     // 删除类操作不能只信「没抛异常」：removeItem 在某些实现下静默无效，
     // 必须读回来确认真的没了。原先这里是 `try { removeItem } catch { /* 忽略 */ }`
@@ -4932,7 +4993,7 @@
       // 内存状态一概不动：界面继续显示「已连接」，与磁盘保持一致。
       // 清了内存又报成功是最糟的组合——界面说断开、存储里还连着，刷新就复活。
       setSyncStatus('未能断开：本机保存的令牌清除失败（本地存储被禁用或只读），请手动清除浏览器数据', 'err');
-      toast('云同步未能断开：令牌仍保存在本机');
+      toast('收藏同步未能断开：令牌仍保存在本机');
       return;
     }
     // 递增世代号，让在途请求的回写失效；否则它们成功返回后会把 Token 又写回磁盘
@@ -4941,7 +5002,7 @@
     $('gistToken').value = '';
     $('gistId').value = '';
     setSyncStatus('已断开', '');
-    toast('已断开云同步');
+    toast('已断开收藏同步');
   });
 
   // 网络恢复时立即补一次，不必等退避计时器
@@ -5032,16 +5093,42 @@
   function renderDataUpdated() {
     var el = $('dataUpdated');
     if (!el) return;
+    // 结果条快照徽标与页脚同源：共用这里的 ts / d，绝不二次读 META（否则两处可能不同步）。
+    var badge = $('snapshotBadge');
+    var snapDate = $('snapshotDate');
+    var snapAge = badge ? badge.querySelector('.snapshot-age') : null;
+    function setBadge(dateStr, ageText, stale) {
+      if (badge) badge.classList.toggle('is-stale', !!stale);
+      if (snapAge) snapAge.textContent = ageText || '';
+      if (snapDate) snapDate.textContent = dateStr;
+    }
     var ts = META && META.generatedAt;
     var d = ts ? new Date(ts) : null;
     if (!d || isNaN(d.getTime())) {
       el.textContent = '时间未知';
+      if (snapDate) snapDate.setAttribute('datetime', '');
+      setBadge('时间未知', '', false);
       return;
     }
     function p(n) { return (n < 10 ? '0' : '') + n; }
-    el.textContent = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
-      ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+    var ymd = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+    el.textContent = ymd + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
     el.title = 'Bangumi 数据快照：' + ts;
+    // 徽标里的 <time> 用日粒度（datetime=YYYY-MM-DD），比页脚的分钟粒度更适合一眼看「哪天」。
+    if (snapDate) {
+      snapDate.setAttribute('datetime', ymd);
+      snapDate.title = 'Bangumi 数据快照：' + ts;
+    }
+    // 超期弱提示：本仓是番表，阈值 120 天（约过季）。用「N 个月前」灰度提示，不用红/琥珀警报色。
+    var ageDays = Math.floor((Date.now() - d.getTime()) / 86400000);
+    var STALE_DAYS = 120;
+    var stale = ageDays > STALE_DAYS;
+    var ageText = '';
+    if (stale) {
+      var months = Math.floor(ageDays / 30);
+      ageText = '（' + (months < 1 ? '1' : months) + ' 个月前）';
+    }
+    setBadge(ymd, ageText, stale);
   }
 
   function cmpVersion(a, b) {

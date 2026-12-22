@@ -548,6 +548,25 @@
   .resultbar { display: flex; align-items: baseline; gap: 10px; margin: 0 0 12px; min-height: 22px; }
   .resultbar b { color: var(--ink); font-size: 13px; font-weight: 600; }
   .resultbar span { font-size: 12px; color: var(--ink-2); }
+  /* 数据快照徽标：只在「全库」检索视图出现（本季/我的番剧由 JS 加 hidden）。
+     inline-block 才让 ellipsis 在 320/390 生效；不依赖背景图（全站 background-image 被清零）。
+     颜色走 --ink-2：浅色 #5a5751/纸底 6.4:1、暗色 #a8a394/黑底 7.26:1，均 ≥4.5。 */
+  .snapshot-badge {
+    display: inline-block;
+    font: 12px/1.4 var(--font-sans, inherit);
+    color: var(--ink-2);
+    white-space: nowrap; min-width: 0; max-width: 100%;
+    overflow: hidden; text-overflow: ellipsis;
+    margin-left: 8px; vertical-align: baseline;
+  }
+  .snapshot-badge[hidden] { display: none; }
+  .snapshot-badge time { font-variant-numeric: tabular-nums; }
+  .snapshot-badge .snapshot-age { font-variant-numeric: tabular-nums; }
+  .snapshot-badge.is-stale { opacity: .8; }
+  @media (max-width: 380px) {
+    .snapshot-badge .snapshot-src { display: none; }
+    .snapshot-badge { max-width: 42vw; }
+  }
   .hint { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
   html[data-font="sm"] .hint { font-size: 11px; }
   html[data-font="lg"] .hint { font-size: 13.5px; }
@@ -2244,4 +2263,191 @@ html[data-motion="reduced"] *::after {
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
   scroll-behavior: auto !important;
+}
+
+/* ===== 2026-12-22 暗色主题（跟随系统偏好，印刷黑）=====
+   口径：只新增暗色块，浅色渲染零变化；不动上面 :root 的 hex 权威。
+   本块排在文件末尾，同特异性（:root）靠源顺序压过两处浅色 :root。
+   色相说明：--paper #16150f 取 hue≈54° 极低饱和「油墨黑」，比常见中性深灰更暖、更沉，
+   与暖纸改版的明制报头同源（同一色相只在明度轴上翻转），不做冷灰、不做纯黑。
+   WCAG 实测（vs --paper，见 evidence 脚本）：ink 15.25 / ink-2 7.26 / vermilion 6.75 /
+   indigo 7.19 / rule 3.19（结构强线）/ rule-soft 1.43（装饰细线，与浅色同低对比策略）。
+   旧别名 --bg/--panel/--line/--text/--muted/--accent/--pink/--purple/--gold/--grad/--st-*
+   全部 var() 指向基础 token，自动跟随，不重复写。 */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --paper: #16150f;
+    --paper-2: #1f1d15;
+    --ink: #efeae0;        /* 正文 15.25:1 */
+    --ink-2: #a8a394;      /* 次要 7.26:1 */
+    --rule: #6b6656;       /* 3.19:1 —— 原 #1a1a1a 近黑粗分隔，暗色必须提亮否则看不见 */
+    --rule-soft: #35322a;  /* 装饰细线 1.43:1（与浅色同策略的低对比） */
+    --vermilion: #e8806f;  /* 6.75:1 */
+    --indigo: #8aa6bc;     /* 7.19:1，焦点环可见 */
+
+    /* 缺图占位色阶：在暗底上整体压成「同一张油墨纸的明度微差」，延续 w0–w7 一浅一深、s0–s5 单调加深 */
+    --ph-w0:#1f1d15; --ph-w1:#221f16; --ph-w1-line:#3a352b;
+    --ph-w2:#28251a; --ph-w2-line:#4a4538; --ph-w3:#201f18;
+    --ph-w4:#262319; --ph-w4-line:#454036; --ph-w5:#242017;
+    --ph-w6:#21201a; --ph-w6-line:#413c31; --ph-w7:#231f17;
+    --ph-s0:#1f1d15; --ph-s1:#211e16; --ph-s1-line:#3a352b;
+    --ph-s2:#252218; --ph-s2-line:#454037; --ph-s3:#29261b;
+    --ph-s3-line:#4d4839; --ph-s4:#2d291d; --ph-s4-line:#544d3f;
+    --ph-s5:#322d20; --ph-s5-line:#5a5344;
+
+    /* 纸纹的 data URI stroke 写死 %231a1a1a，暗色下会发亮成噪点 —— 关掉，占位改由 --ph-fill 实底承担，
+       不会出现空洞（.thumb/.detail-cover 自身有 --ph-fill 背景）。 */
+    --paper-grain: none;
+
+    /* ---- 必要补丁 token（原视觉清单未列，但第二处 :root / 组件直接用到，不补会破层级或看不见）----
+       ① --rule-mid：七栏「列分隔线」实际用的是它（styles.css:1280-1281 覆盖了 --rule-soft 版），
+          不补则停在浅色 #a8a191，在暗底约 7:1 反而比栏头强线(--rule 3.19)还亮，出现「列线比栏头亮」的错层。
+          取 1.92:1，落在 rule(3.19) 与 rule-soft(1.43) 之间，保持「栏头强线 > 列/行分隔」的三级体系。 */
+    --rule-mid: #4a4538;
+    /* ② --rule-field：表单/按钮/复选框边框与禁用文字（styles.css:1270 起 20+ 处）。浅色中性灰在暖油墨底上偏冷，
+          换成同色相暖灰 #8a8372（4.85:1），既够亮可辨又归暖色系。 */
+    --rule-field: #8a8372;
+    /* ③ --vermilion-deep：#7e1c16 是近黑红，暗底上作 hover 文字（navitem/chipjump/tool）几乎不可见，
+          作 btn.primary:hover 底时文字又取 --paper(#16150f 深)，深底深字更糟。改 #d1705f：
+          与暗底 5.39:1（可作 hover 文字），其上 --paper 深字亦 5.39:1（可作 hover 按钮底），双可取。 */
+    --vermilion-deep: #d1705f;
+  }
+
+  /* 七栏番组表线的自检：栏头 border(--rule 3.19) / 列分隔(--rule-mid 1.92) / 行分隔(--rule-soft 1.43)
+     由上面 token 自动跟随，源顺序保证列线用 --rule-mid 版，无需在此重复声明。 */
+
+  /* 真实番宣图 <img> 在暗底易「炸白」：加一道内嵌发丝线压住边缘。
+     用 outline + 负 offset：outline 不参与盒模型，缩略图框恒为 44×60（窄栏 32×43），
+     行节距 79/77/78 与一屏 8 条完全不变（浅色不加此规则，零变化）。 */
+  .row .thumb img,
+  .detail-cover img {
+    outline: 1px solid var(--rule-soft);
+    outline-offset: -1px;
+  }
+}
+
+/* ---------- 页头全局搜索入口（v1.6.80）----------
+   不改 tab 信息架构：只是把「全库检索」的搜索框变成一个页头可达的入口。
+   硬约束：页头高度不能涨。桌面把它塞进工具行（高度锁定 26px，与其它 .tool 一致）；
+   窄屏工具行本就独占一行（≤640 换行成整行 + 顶部细线），图标按 44×44 命中区做成方形药丸，
+   仍在同一行、不额外换行。 */
+.toolbar .tool-search {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* 工具行是 align-items: baseline：纯图标按钮没有文字基线，
+     用 baseline 对齐会把它当「底线」抬高整行（窄屏会多出 7px）。改为自身居中，
+     不参与基线拉伸，页头高度回到改前值。 */
+  align-self: center;
+  padding: 1px;
+  line-height: 0;
+  color: var(--ink-2);
+}
+.toolbar .tool-search svg {
+  width: 24px;
+  height: 24px;
+  display: block;
+}
+@media (hover: hover) and (pointer: fine) {
+  .toolbar .tool-search:hover { color: var(--ink); }
+}
+@media (pointer: coarse), (max-width: 768px) {
+  .toolbar .tool-search {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 4px 12px;
+  }
+}
+
+/* ---------- 本季番组表瓦片「＋1」（v1.6.80）----------
+   动机：用户看着周表想更新进度，表上原先没有任何入口，必须切「我的番剧」再逐行找（多跳两屏）。
+   做法：只对已收藏（.ep-ready）的番，在瓦片右下角给一枚轻量药丸，点击走 changeEp(id,1)，
+   与行内 / 节目单共用同一 entry.ep 写入与撤销。瓦片上不加 −1 / 输入框（细调走节目单）。
+   硬约束：绝对定位 + .row 已 position:relative，瓦片尺寸/行节距 79 与一屏 8 条/页头高度全不变；
+   桌面 hover / focus-within 才浮现（不做 240 个常显按钮），触屏常显且命中 ≥44×44；
+   计数 .tileep-count 是 .row-meta 的 flex 兄弟（mark 恒钉右侧），不被 meta 的 overflow 裁掉，
+   也不与评分/话数重叠。颜色全走 token，浅色/暗色自动跟随。 */
+.row .tileplus {
+  position: absolute;
+  left: 4px;
+  bottom: 3px;
+  z-index: 5;
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(2px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+/* 视觉药丸：小（桌面 30×22），热区由外层 .tileplus 提供 */
+.row .tileplus .tp-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  min-width: 30px;
+  padding: 0 7px;
+  border: 1px solid var(--rule-field);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 1px 2px rgba(20, 18, 12, 0.14);
+}
+.row.ep-ready:hover .tileplus,
+.row.ep-ready:focus-within .tileplus {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+.row .tileplus:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+.row .tileplus:disabled { cursor: default; }
+.row .tileplus:disabled .tp-glyph {
+  color: var(--ink-2);
+  border-color: var(--rule-soft);
+  box-shadow: none;
+}
+/* 已追平：hover 时仍露出灰态以告知「已看完」，但不可点 */
+.row.ep-ready:hover .tileplus:disabled {
+  opacity: 0.7;
+  pointer-events: none;
+}
+/* 计数：≥12px，等宽数字，避免 3/12 → 3/9 时抖动 */
+.row .mark.tileep-count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+/* 触屏 / ≤768：常显，命中 ≥44×44（视觉保留小药丸，热区撑到 44——「视觉小、热区大」） */
+@media (pointer: coarse), (max-width: 768px) {
+  .row .tileplus {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+    width: 44px;
+    height: 44px;
+    left: 6px;
+    bottom: 6px;
+  }
+  .row .tileplus .tp-glyph { height: 24px; min-width: 34px; }
+  .row.ep-ready:hover .tileplus:disabled { opacity: 0.55; }
 }

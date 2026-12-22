@@ -7,6 +7,13 @@
 
 ## 当前进度
 
+- [x] 2026-12-22 同步入口与面板措辞统一为「同步收藏」：上一轮只改了页头入口（按钮/aria 已「同步收藏」），但设置浮层分区标题仍叫「云同步（GitHub Gist）」、`#syncBtn` 仍写「云同步」，导致从「同步收藏」进来看到小标题叫「云同步」，歧义只解决一半。本轮把**所有面向用户**的「云同步」统一为「同步收藏」口径（分区标题、`#syncBtn` 文案、面板 `aria-label`、同步状态按钮 `title`、空态说明、三处 toast、断开确认、删除告警文案），代码标识（id/class/key/函数名）与同步逻辑一律不动；仅剩代码注释里的「云同步」为内部术语。硬约束实测：320 `scrollWidth==clientWidth`（无溢出）、面板标题「同步收藏（GitHub Gist）」在 320 宽 280 面板内单行不折行、页头入口 74×44（≥44）；`check-csp --write` 重算哈希、`check-data` 0 问题、`test` PASS、`doctor` 45/3/0、`verify` 241/241。截图 `frontend-opt/evidence/userpov-20261222/fix-sync-copy/`。
+
+- [x] 2026-12-22 本季番组表瓦片「＋1」入口：周表瓦片原没有任何集数控件，用户想更新进度须切「我的番剧」逐行找（多跳两屏）。现对**已收藏**（`.ep-ready`）的番，在瓦片右下（cover 底角）给一枚轻量 `＋1` 药丸——桌面 `hover/focus-within` 才浮现（不做 240 个常显按钮），触屏常显且命中 ≥44×44（视觉约 30×22，热区撑大）；点击走 `changeEp(id,1)`，与行内 / 节目单共用同一 `entry.ep` 写入与 8000ms 撤销，不新建存储 key；瓦片计数 `3/12` 走 `.mark` flex 兄弟位（右钉、不被 meta 裁切、不与评分/话数/标题重叠），已追平 `disabled + aria-disabled` 灰态；roving 沿用 `.quickwant` 的 `syncQuickTabs`（整张番表只多 1 个 Tab 停靠点）。硬约束实测：1440 一屏 8 条 / 行节距 79、页头 65/120/120、320 无横向溢出、`＋1` 与评分/话数/标题 `getBoundingClientRect` 重叠=false、暗色 `＋1` 文字 15.25:1 / 边框 4.85:1（verify 239→241/241，新增 2 条真断言，截图 `frontend-opt/evidence/userpov-20261222/ep-schedule/`）。
+
+- [x] 2026-12-22 页头全局搜索入口 + 云同步文案去歧义：页头工具行加一个搜索图标按钮（`#headerSearchBtn`，纯图标 `data-tool="search"`），点击 `setTab('all')` 并把光标送进检索框；`/` 与 `Ctrl/⌘+K` 从任意页也能打开；**不改 tab 信息架构、页头高度零增长**（1440=65px、390/320=120px 改前改后相同），本季七栏一屏 8 条 / 行节距 79 不变；「云同步」→ 可见文字「同步收藏」+ `aria-label`/`title` 明确「只同步收藏与进度、番表是镜像快照」，同步面板首句补解释（verify 239/239，截图 `frontend-opt/evidence/userpov-20261222/search-bg/`）。
+- [x] 2026-12-22 数据快照徽标：全库检索结果条（`#resultbar`）在 `#resultLabel` 之后内联显示「快照 YYYY-MM-DD · Bangumi」，让列表不再被误当实时数据；本季番组表 / 我的番剧下 `hidden`（`render()` 内 `isAll` 门控），本季七栏一屏 8 条、行节距 79 零变化（verify 239/239，截图 `frontend-opt/evidence/userpov-20261222/badge-bg/`）。
+- [x] 2026-12-22 暗色主题（跟随系统偏好）：`@media (prefers-color-scheme: dark)` 覆盖 `:root` 为印刷黑（hue≈54° 低饱和油墨），`<head>` 加暗色 `theme-color`，浅色渲染零变化；七栏线体系 / 封面发丝线 / 焦点环全部核对，暗色对比度扫描 `totalFails=0`、一屏 8 条与行节距 79 不变（verify 239/239，截图 `frontend-opt/evidence/userpov-20261222/dark-bg/`）。
 - [x] 2026-12-22 R8 补测：行内「＋想看」chip 此前只被断言过 `.mark`（而 quickWant 行已不输出 `.mark`），对加入/取消/撤销/焦点/几何零覆盖。本轮补 4 条端到端断言（加入、取消+撤销恢复、不误触开详情、roving 只留 1 个 Tab 停靠点 + 前 20 行 chip 基线无锯齿），断言均可真红（verify 235→239/239，截图 `frontend-opt/evidence/ux-walkthrough-20261222/r8-bg/`）。
 - [x] 2026-12-22 R6 收口：全库检索行内「＋想看」chip 绝对定位到行右上角，消除长标题行被 `margin-left:auto` 挤到第二行导致的锯齿行高；勾选态去掉 `.mark` 双表达（状态只由 chip 承担）。本季七栏 / 我的番剧零改动（verify 235/235，截图 `frontend-opt/evidence/audit-round3-20261221/r6/`）。
 - [x] 2026-12-21 R5-B 收口：全库检索（`#grid`）行内快速「＋想看」三态 chip（未收藏「＋想看」/已收藏朱红勾选可取消，点击带 toast + 8000ms 撤销）；本季七栏番组表与「我的番剧」不受影响（verify 235/235，截图 `frontend-opt/evidence/audit-round3-20261221/r5b/`）。
@@ -15,6 +22,63 @@
 - [x] v1.6.78 设计升级 1：放送周刊编辑感（gap 14 / 移动工具条 / 栏头朱红刻线，APCA 0/953）。
 - [x] v1.6.77 商业质感试点 Phase 3（视觉 P0–P2 + 体验 UX-01…32）：对比度、原生 select 重绘、命中区、hover 收进细指针媒体查询、硬编码色归零、筛选折叠、IME 组词守卫、分帧渲染。
 - [x] 2026-12-21 现代克制改版（规范 `frontend-opt/specs/modern-ux-20261221.md` §3.5）。
+
+## 2026-12-22 同步入口与面板措辞统一为「同步收藏」
+
+- 动机：上一轮（见下节）只把页头入口改成「同步收藏」并补了 `aria-label`/`title`，但**同一功能的其他面向用户入口仍是旧措辞**——设置浮层分区标题 `云同步（GitHub Gist）`、执行按钮 `#syncBtn`「云同步」。用户从「同步收藏」点进来，看到的小标题却叫「云同步」，入口与面板自相矛盾，歧义只解决了一半。
+- 改动（逐处，位置 / 旧 → 新，全部只动可见文案与 aria/title）：
+  - `index.html:260` 分区标题 `云同步（GitHub Gist）` → `同步收藏（GitHub Gist）`；
+  - `index.html:259` 面板 `aria-label="云同步设置"` → `"收藏同步设置"`；
+  - `index.html:102` `#syncBtn`「云同步」→「同步收藏」（该按钮 `hidden`，仅作工具行 `data-tool="sync"` 的 click 目标，不占布局）；
+  - `index.html:2215` 同步状态按钮 `title`「点击设置云同步」→「点击设置收藏同步」；
+  - `index.html:248` 设置提示「不参与云同步」→「不参与收藏同步」；
+  - `index.html:2561` 收藏空态「多来自云同步或旧备份…」→「多来自收藏同步或旧备份…」；
+  - `index.html:4921/4924` toast「云同步完成…」→「收藏同步完成…」；
+  - `index.html:4983` 断开确认「断开云同步？」→「断开收藏同步？」；`4996`「云同步未能断开」→「收藏同步未能断开」；`5005`「已断开云同步」→「已断开收藏同步」；
+  - `index.html:592` 删除告警常量 `DEL_WARN_TEXT`「下次云同步时」→「下次收藏同步时」；`753`「下次云同步可能把这条拉回来」→「下次收藏同步…」。
+- **未改**：所有 `syncBtn`/`syncState`/`GIST_KEY` 等 id、class、存储 key、函数名，以及 `buildPayload`/`gistPush`/合并逻辑一律不动；存储契约与同步行为零变化。
+- 保留「云同步」的位置：**仅代码注释**（`index.html` 内 `//` 行如 `216 2171 2556 2603 4016 … 5400`、`styles.css` 的 `/* */` 注释）——它们是内部技术术语，不渲染给用户，保留不影响任何可见文案；技术说明语境里 Gist 段落原文已明确「同步的是你的收藏与观看进度」，读者不会误解。
+- 硬约束实测（headless Edge，独立 profile）：设置浮层（`#syncModal`）分区标题「同步收藏（GitHub Gist）」；320 下 `documentElement.scrollWidth==clientWidth==320`（无横向溢出），面板宽 280（左右各留 20）、标题单行不折行、面板高度 521.375 与改前一致量级；页头「同步收藏」入口 `74×44`（命中高 ≥44）；字号沿用既有 `.sync-label`/`.sync-desc` 12–13px（≥12）。
+- 门禁：`check-csp --write`（改内联脚本文案后重算 CSP 哈希，现 OK）；`check-data` 问题 0；`npm test` PASS；`doctor` 45 通过 / 3 警告（未提交 + 缺 tag + 领先远端，发布前预期）/ 0 错误；`verify` **241/241**（无断言涉及「云同步」产品文案，无需改 `verify.mjs`）。
+- 硬约束：只改 `index.html` / `STATUS.md`；未改 `styles.css`（无可见文案）、未改 `data/`、未 push、未 stage 他人未提交的 `scripts/build-lite|build-pinyin|check-data|fetch-bangumi`、`scripts/lib/`、`.github/workflows/refresh-data.yml`。截图见 `frontend-opt/evidence/userpov-20261222/fix-sync-copy/`（`sync-modal-1440.png`、`sync-modal-320.png`、`header-sync-320.png`）。
+
+## 2026-12-22 页头全局搜索入口 + 云同步文案去歧义
+
+- 动机（搜索）：本仓此前**没有页头搜索**，搜索框只住在「全库检索」tab 的检索栏里——首屏（默认本季番组表）找不到搜索，与其余四仓「搜索首屏可达」不一致。**不动 tab 信息架构**（本季番组表 / 我的番剧 / 全库检索保持原样），只在页头补一个全局入口。
+- 入口选型：选方案 a（纯图标按钮），因为它**最省高度**：塞进既有工具行（云同步 / 设置 / 更多那一行）里，桌面行高锁定 26px、与其它 `.tool` 同基线；窄屏工具行本就独占整行（≤640 换行成通栏 + 顶部细线），图标做成 44×44 方形药丸仍在同一行、不额外换行。markup：`<button class="tool tool-search" data-tool="search" aria-label="搜索番剧" title="搜索番剧（/ 或 Ctrl/⌘+K）">＋内联放大镜 `<svg>`</button>`，点击走工具行委托 `act==='search' → openHeaderSearch()`。
+- 落点 `openHeaderSearch()`：`if (state.tab!=='all') setTab('all')` → 检索栏在 'all' 页可见，随后 `searchEl.focus()`（有历史词则 `select()` 整体选中便于覆盖），补一帧 `requestAnimationFrame` 兜底时序。
+- 键盘：`/`、`Ctrl+K`（Mac `⌘+K`）在**任意页**都能打开并聚焦——此前 `/` 只在检索栏已可见（我是/全库页）时生效，本季页静默无反应；现在本季页按 `/` 自动切到全库并聚焦。`Esc`：有词清空并失焦、空值无历史也**直接失焦**（此前空值 Esc 不动作、键盘用户会被困在输入框）。帮助面板快捷键行同步改写。
+- 云同步文案：可见文字 `云同步 → 同步收藏`（4 字，320 窄屏仍单行不溢出）；`aria-label="同步我的收藏（只同步你的收藏与观看进度，不影响番表数据）"`，`title` 同义并补「番表数据是随版本打包的镜像快照，不参与同步」。同步面板首句 `<p class="sync-desc">` 改为「这里只同步**你的收藏与观看进度**……番表数据（本季番组表 / 全库条目）是随版本打包的镜像快照，**不参与同步**」。**未改任何同步逻辑**。
+- 页头高度零增长（实测 headless Edge，改前→改后）：1440 `65→65px`；390 `120→120px`；320 `120→120px`。关键点：工具行是 `align-items: baseline`——纯图标按钮无文字基线，用 baseline 对齐会当「底线」把窄屏整行抬高 7px；给 `.tool-search` 加 `align-self:center` 退出基线拉伸，页头高度回到改前值（这是第一版 127px 的根因，已修）。
+- 硬约束实测：1440 本季七栏 `firstColVisibleRows=8`、`rowHeights=[79×8]`（一屏 8 条、行节距 79 与改前一致）；390/320 `scrollWidth==clientWidth`（无横向溢出）；搜索图标命中区 390/320 均 **50×44**（≥44），桌面视觉 24×24（`<svg>` 24px）、触屏 44×44；字号走既有 `.tool` 12/13px（≥12）；`:focus-visible` 由全局规则（`outline:2px solid var(--indigo)`）接管、可见。
+- 交互断言（headless Edge / Playwright，独立 profile）：① 1440 点图标 → 已切「全库检索」（`.navitem[aria-pressed=true][data-tab=all]`）、`#searchbar.hidden=false`、`document.activeElement===#search`；② 该态 `Esc` → 焦点回到 `BODY`（失焦）；③ 从本季页(`season`)按 `/` → tab 变 `all` 且聚焦检索框；④ 本季页按 `Ctrl+K` 同效；⑤ 「同步收藏」按钮 `text/aria-label/title` 与面板解释句均如设计；⑥ 390/320 点图标能打开、`openOk=true`。控制台无新增报错（只剩 `file://` 下字体 CORS、CDN 数据 404 等既有环境噪音）。
+- 门禁：`check-csp --write`（改内联脚本后重算哈希，现 OK）；`check-data` 问题 0；`npm test` PASS；`doctor` 45 通过 / 3 警告（未提交 + 缺 tag + 领先远端，发布前预期）/ 0 错误；`verify` **239/239**（未增删断言）。
+- 硬约束：只改 `index.html` / `styles.css` / `STATUS.md`；未改 `data/`、未 push、未 stage 他人未提交的 `scripts/*`、`.github/workflows/refresh-data.yml`、`scripts/lib/`。截图见 `frontend-opt/evidence/userpov-20261222/search-bg/`（`01-{1440,390,320}-header-default`、`02-1440-header-search-open`、`04-1440-sync-panel`）。
+
+## 2026-12-22 数据快照徽标（全库检索）
+
+- 动机：本仓 2 万+ 条是**镜像快照**，来源与快照日期此前只在页脚（`#dataUpdated`），列表里看不到，用户会把冻结数据当实时数据。
+- 位置：`.resultbar` 内、`#resultLabel`（包在 `#resultLive` `aria-live` 里）之后，**放在 `aria-live` 之外**——静态来源说明若落在 live region，每次重排都会被读屏重念一遍。markup：`快照 <time id="snapshotDate">…</time><span class="snapshot-age"></span><span class="snapshot-src"> · Bangumi</span>`，`title="镜像快照，非官网实时数据"`。
+- 视图门控：`render()` 里 `snapshotBadge.hidden = !isAll`——只在「全库」tab 露出；本季番组表与「我的番剧」下 `hidden`（实测本季 `getComputedStyle(badge).display==='none'`、`hasAttribute('hidden')===true`），七栏表头绝不被挤。
+- 日期同源：`renderDataUpdated()` 内复用已有 `ts`/`d`（与页脚 `#dataUpdated` 同一变量），不二次读 `META`；`<time>` 的 `datetime` 与文本都用 `YYYY-MM-DD`（页脚保留到分钟）。`META` 缺失时页脚与徽标同时显示「时间未知」。实测一致：徽标 `2026-12-17` / 页脚 `2026-12-17 17:44`。
+- 超期弱提示：阈值 **120 天**（番表过季即显旧），超期加 `.is-stale`（`opacity:.8`）并在 `<time>` 后追加「（N 个月前）」，纯灰度、不用红/琥珀警报色。当前数据未超期 → 徽标干净无后缀。
+- 颜色/字号：走 `--ink-2`（浅色 `#4e4b45`/纸底、暗色 `#a8a394`/黑底 7.26:1，均 ≥4.5）；字号实测 **13px**——被仓内既有分组选择器 `.resultbar span{font-size:13px}`(styles.css:1053) 接管，**与旁边结果文字同号、更贴合设计系统**且满足「字号 ≥12」，故未强行拉回 12px（拉回反而与同级文字错位）。字体 `var(--font-sans)`，不依赖背景图（全站 `background-image` 被清零）。
+- 窄屏：`@media(max-width:380px)` 隐藏 `.snapshot-src`、`max-width:42vw` + ellipsis；320 实测 `scrollWidth==clientWidth`（无横向溢出）、`#resultbar` 溢出 0。
+- 门禁：`check-csp --write`（改内联脚本后重算哈希，现 OK）；`check-data` 问题 0；`npm test` PASS；`doctor` 45 通过 / 3 警告（未提交 + 缺 tag + 领先远端，发布前预期）/ 0 错误；`verify` **239/239**（未增删断言，验收数不变）。
+- 硬约束：只改 `index.html` / `styles.css` / `STATUS.md`；未改 `data/`、未 push、未 stage 他人未提交的 `scripts/*`、`.github/workflows/refresh-data.yml`、`scripts/lib/`。
+
+## 2026-12-22 暗色主题（跟随系统偏好）
+
+- 范围：本仓此前全文无 `prefers-color-scheme`，系统深色用户打开是整屏暖白。本轮新增 `@media (prefers-color-scheme: dark)` 覆盖 `:root`（排在文件末尾，同特异性靠源顺序压过两处浅色 `:root`），并在查询内设 `color-scheme: dark`；`<head>` 追加 `<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#16150f">`。**不加设置项、不做切换按钮**——完全跟随系统偏好，浅色渲染零变化（只新增暗色块，不动 `:root`(L19-72) 的 hex 权威）。
+- 色相：`--paper #16150f` 取 hue≈54° 极低饱和「印刷黑 / 油墨」，与暖纸改版同一色相只在明度轴翻转，不做冷灰、不做纯黑。基础 token：`--ink #efeae0`(15.25:1)、`--ink-2 #a8a394`(7.26:1)、`--vermilion #e8806f`(6.75:1)、`--indigo #8aa6bc`(7.19:1)、`--rule #6b6656`(3.19:1 结构强线)、`--rule-soft #35322a`(1.43:1 装饰细线，与浅色同低对比策略)；`--ph-w*/--ph-s*` 占位色阶整体压成同一张油墨纸的明度微差；`--paper-grain: none`（纸纹 data URI stroke 写死 `%231a1a1a`，暗色会发亮成噪点，关掉后占位由 `--ph-fill` 实底承担，无空洞）。旧别名 `--bg/--panel/--line/--text/--muted/--accent/--pink/--purple/--gold/--grad/--st-*` 靠 `var()` 自动跟随，未重复写。
+- 必要补丁 token（原视觉清单未列、实为必备）：① `--rule-mid` —— 七栏「列分隔线」实际用它（`styles.css:1280-1281` 覆盖了 `--rule-soft` 版），不补则停在浅色 `#a8a191`，暗底约 7:1 反比栏头强线(3.19)还亮，出现「列线比栏头亮」错层；取 `#4a4538`(1.92:1)，落在 rule(3.19) 与 rule-soft(1.43) 之间，保住「栏头强线 > 列/行分隔」三级体系。② `--rule-field`（表单/按钮/复选框边框与禁用文字，20+ 处）：浅色中性灰 `#8f8878` 在暖油墨底偏冷，换同色相暖灰 `#8a8372`(4.85:1)。③ `--vermilion-deep`（hover 文字 / `btn.primary:hover` 底）：`#7e1c16` 近黑红在暗底作 hover 文字几乎不可见、作按钮底时深底深字更糟；改 `#d1705f`（与暗底 5.39:1 可作 hover 文字，其上 `--paper` 深字亦 5.39:1 可作 hover 按钮底，双向达标）。
+- 七栏线体系：栏头 `border`(--rule 3.19) / 列分隔(--rule-mid 1.92) / 行分隔(--rule-soft 1.43) 由 token 自动跟随，源顺序保证列线用 `--rule-mid` 版，未在暗色块重复声明；栏头保留 R6「单线 + 圆角轻块」。
+- 封面发丝线：真实番宣图 `<img>` 在暗底易「炸白」，给 `.row .thumb img, .detail-cover img` 加 `outline: 1px solid var(--rule-soft); outline-offset: -1px`（outline 不入盒模型，缩略图框恒为 44×60 / 窄栏 32×43，行节距与一屏条数零影响；浅色不加此规则，零变化）。
+- 焦点环 / selection 核对：`--indigo #8aa6bc` 暗底 7.19:1 可见，`:focus-visible` 无其他硬编码色；`::selection`（`color-mix(var(--vermilion) 20%, transparent)` 底 + `--ink` 字）暗色自动可读。未新增纸纹/颗粒、未改 `--mask-solid`（本仓无该项，`--scrim #1a1a1a` 作遮罩底色亦合法）。
+- 对比度自检（暗色，脚本 `frontend-opt/evidence/userpov-20261222/dark-bg/shoot.mjs`，遍历可见文本节点取色 vs 合成背景，<3:1 记 fail）：season / search / detail / settings 四态 **均 `totalFails=0`**。
+- 密度不回退：暗色桌面 1440×900 本季番组表第一列 `firstColVisibleRows=8`、`rowHeights={79}`（一屏 8 条、行节距 79 与浅色一致，outline 不改布局）；390 / 320 两模式 `scrollWidth==clientWidth`（无横向溢出）。
+- 门禁：`check-csp` OK（未改内联脚本，哈希不变）；`check-data` 问题 0；`npm test` PASS；`doctor` 45 通过 / 3 警告（未提交 + 缺 tag + 领先远端，发布前预期）/ 0 错误；`verify` **239/239**。verify 断言调整（`iOS 主屏幕图标与全屏配置可用`，239 项不变）：原先断言 `themeColor.content==='#f4f1ea'` 且注释「不再跟随明暗」；改为**浅+暗双矩阵**——`querySelectorAll` 取全部 `theme-color`，断言存在浅色 `#f4f1ea`（无 media 或 media=light）且存在暗色 `#16150f`（media 含 `dark`），状态栏样式仍 `default`。用 `includes` 而非正则，避开 CDP `evaluate` 模板字符串里 `\s` 被吞的坑（首跑此项误报 238/239，修正后 239/239）。截图见 `frontend-opt/evidence/userpov-20261222/dark-bg/`（`season/season-mobile390/search/detail/settings` × light/dark）。
+- 硬约束：未改 `data/`、未 push、未 stage 他人未提交的 `scripts/*`（`build-lite/build-pinyin/check-data/fetch-bangumi`）、`.github/workflows/refresh-data.yml`、`scripts/lib/`。
 
 ## 2026-12-22 R8 补测（行内「＋想看」chip 的真行为断言）
 
