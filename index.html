@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-PZTIyqUernTN75d3Rq2B5mZNOYM84z+oYLlbbgS9DtA=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-r01UbEsu8xY/Uzq/WAbzpxgzHVDcGJelcyKJPRtDDQ4=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -40,7 +40,7 @@
         <button class="navitem" type="button" data-tab="all" aria-pressed="false">全库检索</button>
       </nav>
       <div class="toolbar" id="toolbar" role="group" aria-label="工具">
-        <button class="tool tool-search" type="button" id="headerSearchBtn" data-tool="search" aria-label="搜索番剧" title="搜索番剧（/ 或 Ctrl/⌘+K）">
+        <button class="tool tool-search" type="button" id="headerSearchBtn" data-tool="search" aria-label="搜索番剧" aria-controls="searchbar" aria-expanded="true" title="搜索番剧（/ 或 Ctrl/⌘+K）">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
         </button>
         <button class="tool" type="button" data-tool="sync" aria-label="同步我的收藏（只同步你的收藏与观看进度，不影响番表数据）" title="同步我的收藏：只同步你的收藏与观看进度；番表数据是随版本打包的镜像快照，不参与同步">同步收藏</button>
@@ -48,6 +48,18 @@
         <details class="more" id="toolMore">
           <summary class="tool more-sum">更多</summary>
           <div class="more-panel">
+            <!-- 窄屏专用「清单」组：≤768px 时 #minebar 整条收起（它占 69px，是顶栏剩下最大的一块），
+                 批量 / 清空 / 同步状态搬到这里，功能一个不少。宽屏由 CSS 隐藏本组，桌面零变化。
+                 「收藏 N 部」不搬：数字在「我的番剧」导航按钮的 #mineCount 徽标上已经有，重复显示。 -->
+            <div class="toolgroup toolgroup-mine" role="group" aria-label="清单">
+              <span class="toolgroup-label">清单</span>
+              <button class="tool" type="button" data-tool="toggle-bulk">批量</button>
+              <button class="tool" type="button" data-tool="clear-all">清空</button>
+              <button class="tool" type="button" data-tool="sync-state">同步状态</button>
+              <!-- 备份提醒的窄屏落点：#minebar 收起后 #backupHint 一并不可见，
+                   文案在 renderBackupHint() 里镜像到这一行，和导出入口挨着，不丢提醒。 -->
+              <span class="toolgroup-note" id="mineHintInline" hidden></span>
+            </div>
             <div class="toolgroup" role="group" aria-label="数据">
               <span class="toolgroup-label">数据</span>
               <button class="tool" type="button" data-tool="export-json">导出 JSON</button>
@@ -512,6 +524,9 @@
   var scheduleFrame = 0;
   // 窄屏筛选折叠态：只在 ≤768px 有意义，不写 prefs（每次进页面都从折叠开始）
   var filtersOpen = false;
+  // 窄屏搜索行展开态：同样只在 ≤768px 有意义、不写 prefs。默认收起，由报头搜索图标就地展开；
+  // 一旦 state.q 有词（用户正在搜）就强制展开，避免「结果按关键词收敛、输入框却不见了」。
+  var searchOpen = false;
   var narrowF = window.matchMedia ? window.matchMedia('(max-width: 768px)') : null;
   function isNarrowFilters() { return !!(narrowF && narrowF.matches); }
 
@@ -828,22 +843,31 @@
   function renderBackupHint() {
     var el = $('backupHint');
     if (!el) return;
+    // 窄屏 #minebar 收起（v5.8）后 #backupHint 一并不可见，文案镜像到「更多 → 清单」那一行，
+    // 和「导出 JSON」挨着，提醒不丢；宽屏那一组被 CSS 隐藏，等于只写不显示。
+    var mirror = $('mineHintInline');
+    function apply(text, title, hidden) {
+      el.textContent = text;
+      el.title = title || '';
+      el.hidden = !!hidden;
+      if (mirror) {
+        mirror.textContent = hidden ? '' : text;
+        mirror.title = title || '';
+        mirror.hidden = !!hidden;
+      }
+    }
     if (!Object.keys(myMap).length) {
-      el.hidden = true;
-      el.textContent = '';
+      apply('', '', true);
       return;
     }
-    el.hidden = false;
     var at = backupAt();
     var dirty = dirtyCount();
     if (!at) {
-      el.textContent = '尚未备份';
-      el.title = '建议导出一次 JSON 备份，防止浏览器清理或换设备时丢失记录';
+      apply('尚未备份', '建议导出一次 JSON 备份，防止浏览器清理或换设备时丢失记录', false);
       return;
     }
     if (dirty >= DIRTY_WARN) {
-      el.textContent = '有 ' + dirty + ' 处改动待备份';
-      el.title = '上次备份于 ' + new Date(at).toLocaleString('zh-CN') + '，建议再导出一次';
+      apply('有 ' + dirty + ' 处改动待备份', '上次备份于 ' + new Date(at).toLocaleString('zh-CN') + '，建议再导出一次', false);
       return;
     }
     var d = new Date(at);
@@ -851,9 +875,8 @@
     // 「上周」完全凭猜测——而这条提示存在的唯一意义就是让他判断该不该再导一次。
     // 备份时间越久，误读的代价越大（浏览器清理时没有第二份）。
     var sameYear = d.getFullYear() === new Date().getFullYear();
-    el.textContent = '上次备份 ' + (sameYear ? '' : d.getFullYear() + '/') +
-      (d.getMonth() + 1) + '/' + d.getDate();
-    el.title = '上次导出备份：' + d.toLocaleString('zh-CN');
+    apply('上次备份 ' + (sameYear ? '' : d.getFullYear() + '/') +
+      (d.getMonth() + 1) + '/' + d.getDate(), '上次导出备份：' + d.toLocaleString('zh-CN'), false);
   }
 
   function markBackup() {
@@ -2527,6 +2550,15 @@
     $('edition').hidden = !isSeason;
     $('minebar').hidden = !isMine;
     $('searchbar').hidden = isSeason;
+    // 窄屏搜索行折叠（P0-2）：≤768px 默认收起，报头搜索图标点开即用；
+    // state.q 有词时强制展开——关键词还在生效，输入框不能先消失。
+    // 「全库检索」页不收起：筛选开关（#filterToggle）住在检索栏里，收起它等于把筛选入口一起藏了。
+    // 宽屏恒展开（类名留着也不生效，CSS 的收起规则只写在 ≤768px 里）。
+    var narrowSearch = isNarrowFilters();
+    var searchCollapsed = narrowSearch && !isAll && !state.q.trim() && !searchOpen;
+    $('searchbar').classList.toggle('search-collapsed', searchCollapsed);
+    var hSearchBtn = $('headerSearchBtn');
+    if (hSearchBtn) hSearchBtn.setAttribute('aria-expanded', (!isSeason && !searchCollapsed) ? 'true' : 'false');
     // 筛选按钮与「清除筛选」共用一套计数（先算：折叠开关的文案要用它）
     var filterCount = (state.platform !== 'all' ? 1 : 0) + (state.region !== 'all' ? 1 : 0) +
       (state.genre !== 'all' ? 1 : 0) +
@@ -3261,7 +3293,20 @@
     else if (act === 'export-md') $('exportMd').click();
     else if (act === 'import') $('importBtn').click();
     else if (act === 'sync') $('syncBtn').click();
-    else if (act === 'search') openHeaderSearch();
+    else if (act === 'search') toggleHeaderSearch();
+    // 「清单」组（窄屏专用）：把 #minebar 上的三个动作搬进菜单，菜单只负责触发原按钮的 click，
+    // 各自动失败分支与确认框都留在原按钮上。空清单时原按钮是 disabled，点不动，这里给一句人话。
+    else if (act === 'toggle-bulk') {
+      var bulkBtnEl = $('bulkBtn');
+      if (bulkBtnEl && !bulkBtnEl.disabled) bulkBtnEl.click();
+      else toast('清单里还没有番剧，加入几部再批量整理');
+    }
+    else if (act === 'clear-all') {
+      var clearBtnEl = $('clearBtn');
+      if (clearBtnEl && !clearBtnEl.disabled) clearBtnEl.click();
+      else toast('清单里还没有番剧');
+    }
+    else if (act === 'sync-state') $('syncState').click();
     else if (act === 'settings') openSettings();
     else if (act === 'check-update') checkUpdate();
     else if (act === 'help') { if (btn.id !== 'helpBtn') $('helpBtn').click(); }
@@ -3301,20 +3346,58 @@
     render();
   }
 
-  // 页头全局搜索入口的落点：不改 tab 信息架构，只是「切到全库检索并把光标送进搜索框」。
+  // 页头全局搜索入口的落点：宽屏切到全库检索并把光标送进搜索框；
+  // 窄屏就地展开检索行（不打断当前视图），番组表没有检索行时才切到全库检索。
   // 本季番组表 / 我的番剧 / 全库检索三个 tab 原样保留，搜索框仍住在「检索栏」里。
+  function focusSearchInput() {
+    if (!$('searchbar').hidden && searchEl) {
+      searchEl.focus();
+      // 已有历史词时整体选中，直接输入即可覆盖，不必先手动清空
+      if (searchEl.value && searchEl.select) searchEl.select();
+    }
+  }
   function openHeaderSearch() {
-    if (state.tab !== 'all') setTab('all');
-    var focusSearch = function () {
-      if (!$('searchbar').hidden && searchEl) {
-        searchEl.focus();
-        // 已有历史词时整体选中，直接输入即可覆盖，不必先手动清空
-        if (searchEl.value && searchEl.select) searchEl.select();
-      }
-    };
+    if (isNarrowFilters()) {
+      if (state.tab === 'season') setTab('all');
+      searchOpen = true;
+      render();
+    } else if (state.tab !== 'all') {
+      setTab('all');
+    }
     // render() 是同步的，searchbar.hidden 已即时更新；再补一帧兜底极端时序
-    focusSearch();
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focusSearch);
+    focusSearchInput();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focusSearchInput);
+  }
+  // 窄屏搜索图标的第二语义：开合检索行。宽屏恒展开，点它仍是「切到全库检索并聚焦」。
+  // 全库检索页不收起（筛选开关住在检索栏里），点它只聚焦。
+  // 正在搜（state.q 有词）时只把光标送回输入框，绝不收起——否则结果和输入框脱节。
+  function toggleHeaderSearch() {
+    if (!isNarrowFilters() || state.tab === 'season' || state.tab === 'all') { openHeaderSearch(); return; }
+    if (state.q.trim()) { searchOpen = true; render(); focusSearchInput(); return; }
+    searchOpen = !searchOpen;
+    render();
+    if (searchOpen) {
+      focusSearchInput();
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focusSearchInput);
+    } else {
+      collapseSearchBackToButton();
+    }
+  }
+  // 收起窄屏检索行并把焦点还给报头搜索图标（键盘用户的「从哪来回哪去」）
+  function collapseSearchBackToButton() {
+    var back = $('headerSearchBtn');
+    if (back && typeof back.focus === 'function') back.focus();
+  }
+  // Esc 走人：窄屏顺手把检索行收回原位；宽屏搜索行常驻，保持原行为（只失焦）。
+  // 有关键词时先走上面的「清空关键词」分支，下一步再按 Esc 才收起。
+  function escapeSearchBar() {
+    if (isNarrowFilters()) {
+      searchOpen = false;
+      render();
+      collapseSearchBackToButton();
+      return;
+    }
+    searchEl.blur();
   }
 
   $('loadMoreBtn').addEventListener('click', function () {
@@ -3448,14 +3531,14 @@
       // 空值 + 历史面板展开：Esc 收起面板并失焦，键盘用户不必再点一下页面
       e.preventDefault();
       histBox.hidden = true;
-      searchEl.blur();
+      escapeSearchBar();
       return;
     }
     if (e.key === 'Escape') {
       // 空值且无历史面板：直接失焦，把焦点还给页面。
       // 页头搜索入口把光标送进来后，Esc 至少要能退出——否则键盘用户被困在输入框里。
       e.preventDefault();
-      searchEl.blur();
+      escapeSearchBar();
       return;
     }
     if (e.key === 'Enter') {
@@ -4090,7 +4173,7 @@
     // 直接切到「全库检索」并把光标送进搜索框（与页头搜索图标同一落点）。
     if (!typing && (e.key === '/' || ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')))) {
       e.preventDefault();
-      if (!$('searchbar').hidden) {
+      if (!$('searchbar').hidden && !$('searchbar').classList.contains('search-collapsed')) {
         searchEl.focus();
         if (searchEl.value && searchEl.select) searchEl.select();
       } else {
