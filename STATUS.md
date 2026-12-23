@@ -149,3 +149,8 @@
 - 对比度：`npm run audit -- --check` 纸色主题 119 组去重组合全部通过（0 不达标）；toast 改为浅底深字以满足隐藏态审计与实际对比。
 - 硬约束：未改 `data/`、未新增依赖 / webfont、未改 URL 契约与 localStorage key；新增颜色全部走既有 token / `color-mix(var(--…))`，`static-audit` 硬编码色 0、重排过渡 0、不安全 hover 0、`!important` 9 → 6。
 - 门禁：`check-csp` OK（2 个内联脚本）；`check-data` 问题 0；`npm test` PASS；`doctor` 46 通过 / 2 警告 / 0 错误（未提交前警告与缺 tag 警告）；`verify` 235/235；`audit-rules` 四视口无回归。截图见 `frontend-opt/evidence/modern-ux-20261221/after/bangumi/`。
+
+## 收尾轮 waiver 登记（2026-12-24）
+
+- **N08 正文文本对比 1 处**（mobile-20261223，P1）：证据未给选择器，登记为已知项待下一轮探针定位；N08-NonText 已在本轮修（`#skipLink`/`#headerSearchBtn`/`.tool` border-top 提到 `--ink-2`）。
+- **APCA 偏弱 365 处**（暗色，P2 信号级）：登记为已知项。
