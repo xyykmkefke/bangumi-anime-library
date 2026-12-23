@@ -187,6 +187,23 @@
   .edition { display: flex; align-items: baseline; gap: 12px; padding: 16px 0 10px; flex-wrap: wrap; }
   .edition-title { margin: 0; font-family: var(--font-serif); font-size: 20px; font-weight: 700; }
   .pager { border: 1px solid var(--rule); background: transparent; color: var(--ink); font: inherit; font-size: 13px; padding: 4px 10px; cursor: pointer; }
+  /* 季度直达选择器（v5.6）：年份一行横向可滑，季节四格；两段式避免一次铺开 30 年 × 4 季 */
+  .season-picker {
+    display: flex; flex-direction: column; gap: 8px;
+    margin: 4px 0 10px; padding: 10px;
+    border: 1px solid var(--rule-soft); border-radius: 8px; background: var(--paper);
+  }
+  .sp-row { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+  .sp-row button {
+    flex: 0 0 auto; min-height: 40px; padding: 0 12px;
+    border: 1px solid var(--rule-soft); border-radius: 999px;
+    background: transparent; color: var(--ink);
+    font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .sp-row button.on { border-color: var(--vermilion); color: var(--vermilion); font-weight: 700; }
+  .sp-row button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+  .sp-seasons button { min-width: 64px; }
 
   /* 七栏番组表：栏与栏之间 2px 实线，条目之间 1px 细线 */
   .schedule { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
@@ -347,7 +364,9 @@
   *, *::before, *::after { box-sizing: border-box; }
 
   html, body { margin: 0; padding: 0; }
-  body { min-height: 100vh; font-size: var(--fs-body); }
+  /* v5.6：移动端 100vh 是「地址栏收起」的大视口，用它做最小高度会让页脚在多留一截空白；
+     100dvh 跟随真实可视高度。保留 vh 作为旧浏览器回退。 */
+  body { min-height: 100vh; min-height: 100dvh; font-size: var(--fs-body); }
   /* 字号档位真正驱动一套 token：切「小 / 标准 / 大」时正文与标题同步变化（A-4） */
   :root {
     --fs-body: 14px;
@@ -366,8 +385,10 @@
     position: sticky;
     top: 0;
     z-index: var(--z-head);
-    /* iOS 刘海/灵动岛：顶部安全区 */
-    padding-top: env(safe-area-inset-top, 0px);
+    /* iOS 刘海/灵动岛：顶部安全区。
+       v5.6：原来只有 env()，在没有刘海/灵动岛的机型上 env() = 0，标题直接贴住状态栏顶边
+       （用户反馈「最上方的字太高」）。用 max() 给一个基础留白兜底，有安全区时仍取较大的那个。 */
+    padding-top: max(10px, env(safe-area-inset-top, 0px));
   }
 
   .wrap {
@@ -600,6 +621,7 @@
     justify-content: center;
     gap: 8px;
     min-height: calc(100vh - 320px);
+    min-height: calc(100dvh - 320px);
     padding: 32px 20px;
     text-align: center;
     color: var(--ink-2);
@@ -674,7 +696,13 @@
   .sim-card span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sim-card .sim-title { font-size: 12px; font-weight: 500; }
   .sim-card .sim-meta { font-size: 11px; color: var(--ink-2); }
-  .modal-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+  /* v5.6：底栏原本没有任何上边距，紧贴「相似推荐」的最后一行（用户反馈「最下面一排按钮与上方无间隔」）。
+     加间距 + 细分割线，让它读作一条独立的操作栏，而不是正文的延续。 */
+  .modal-actions {
+    display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap;
+    margin-top: 16px; padding-top: 12px;
+    border-top: 1px solid var(--rule-soft);
+  }
 
   /* 进度：hover 与总数（条目行版本已在上面定义） */
   .row .cprog .epin:focus { border-color: var(--vermilion); }
@@ -2031,9 +2059,17 @@ body.modal-open { overflow: hidden; }
 
 @media (max-width: 768px) {
   .searchbar { gap: 8px; }
-  .search { flex: 1 1 100%; min-width: 0; }
+  /* v5.6：移动端 masthead 的上下留白（14+10）与 26px 品牌字在 390 宽下各占一行，
+     叠出 119px。收留白、缩品牌字，品牌仍可读（18px 仍是页面最大字之一）。 */
+  .masthead { padding: 8px 0 6px; gap: 8px 12px; }
+  .masthead-name { font-size: 18px; }
+  /* v5.6：原来 .search 与 .filter-toggle 各自 flex:1 1 100%，等于各占一整行 ——
+     两行叠出 114px，是顶部控制区 261px 里最大的一块。改成同排：
+     搜索框吃剩余宽度，筛选按钮固定 44 宽，展开筛选时 #filters 再换行。 */
+  .search { flex: 1 1 auto; min-width: 0; }
   .filters { flex: 1 1 100%; }
-  .filter-toggle { flex: 1 0 100%; }
+  /* 用 id 提高优先级：文件后面还有多个 (pointer: coarse) 同断点块，会覆盖 class 级规则 */
+  #searchbar #filterToggle { flex: 0 0 auto; width: auto; min-height: 44px; padding-inline: 14px; }
   .chips { flex: 1 0 100%; padding-bottom: 8px; }
 }
 
@@ -2373,10 +2409,14 @@ html[data-motion="reduced"] *::after {
    .tileplus = 已收藏「＋1」，.tilewant = 未收藏「＋想看」，几何/命中共用一套。 */
 .row .tileplus,
 .row .tilewant {
-  position: absolute;
-  left: 4px;
-  bottom: 3px;
-  z-index: 5;
+  /* v5.6：原为 position:absolute + left/bottom，压在封面左下角。
+     「＋想看」实测宽 48px > 封面 44px，与海报重叠 40×42px（覆盖封面 91% 宽 × 70% 高），
+     读起来像贴在封面上的标签而不是行内操作。
+     DOM 里它本来就排在 .row-main 之后（当初为了 Tab 顺序放在这里），
+     去掉绝对定位即自然落到标题右侧的行尾，不再遮挡任何封面像素。 */
+  position: static;
+  flex: 0 0 auto;
+  margin-left: 6px;
   display: inline-grid;
   place-items: center;
   /* v5.3：宽度改 max-content。原 width:34px 是「＋1」的实测宽度，没有给「＋想看」留余量；
@@ -2462,10 +2502,25 @@ html[data-motion="reduced"] *::after {
     width: max-content;
     min-width: 44px;
     height: 44px;
-    left: 0;
-    bottom: 6px;
   }
   .row .tilewant { min-width: 44px; }
   .row .tileplus .tp-glyph,
   .row .tilewant .tp-glyph { height: 24px; min-width: 34px; }
+}
+
+/* ===== v5.6 追加层：移动端顶栏高度（放最后，压过前面所有同断点块）=====
+   390×650 实测顶栏 261px = 40.2%，红线 30%。两处收缩：
+   ① searchbar 里 .search 与 #filterToggle 原本各占一整行（114px）→ 同行后 62px
+   ② masthead 的上下留白 14+10 与 26px 品牌字叠出 119px → 收留白 + 品牌 18px
+   放在文件末尾而不是中间的 768 断点块里：后面还有十余个 (pointer: coarse) 同断点块，
+   在中间的改动会被它们覆盖（.filter-toggle 那次就踩过）。 */
+@media (max-width: 768px) {
+  .masthead { padding: 8px 0 6px; gap: 8px 12px; }
+  .masthead-name { font-size: 18px; }
+}
+@media (max-width: 768px) {
+  /* toolbar 用 baseline 对齐时，44px 触控按钮外侧会多出基线留白（实测 53px）。
+     改 center 对齐把行高压回 44px。 */
+  .masthead .toolbar { align-items: center; }
+  .masthead .toolbar .tool { min-height: 44px; display: inline-flex; align-items: center; }
 }

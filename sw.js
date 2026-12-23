@@ -49,10 +49,14 @@ self.addEventListener('install', function (e) {
           console.warn('[sw] 预缓存失败，已跳过：' + url);
         });
       }));
-    }).then(function () {
-      return self.skipWaiting();
     })
   );
+});
+
+// 新版本装好后停在 waiting，等页面点「刷新」再 postMessage(SKIP_WAITING) 接管。
+// 直接 skipWaiting 会在用户正追番标记时强换版，旧页面按旧 ?v= 请求的资源已被清理。
+self.addEventListener('message', function (e) {
+  if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('activate', function (e) {

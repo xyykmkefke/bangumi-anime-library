@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-qeQ7qkVGbE3bkhuGadzmR70Ux15CFgLfap7TL4sWtX8=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-PZTIyqUernTN75d3Rq2B5mZNOYM84z+oYLlbbgS9DtA=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -35,8 +35,8 @@
     <div class="masthead">
       <h1 class="masthead-name">番剧库</h1>
       <nav class="nav" id="nav" aria-label="一级入口">
-        <button class="navitem" type="button" data-tab="season" aria-pressed="true">本季番组表</button>
-        <button class="navitem" type="button" data-tab="mine" aria-pressed="false">我的番剧<span class="navcount" id="mineCount">0</span></button>
+        <button class="navitem" type="button" data-tab="season" aria-pressed="false">本季番组表</button>
+        <button class="navitem" type="button" data-tab="mine" aria-pressed="true">我的番剧<span class="navcount" id="mineCount">0</span></button>
         <button class="navitem" type="button" data-tab="all" aria-pressed="false">全库检索</button>
       </nav>
       <div class="toolbar" id="toolbar" role="group" aria-label="工具">
@@ -80,9 +80,16 @@
       <div class="edition" id="edition">
         <button class="pager" id="prevSeason" type="button" aria-label="上一季">‹ 上一季</button>
         <h2 class="edition-title" id="editionTitle">—</h2>
+        <button class="pager season-pick" id="seasonPick" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="直接选择季度" title="直接选择季度">选季度 ▾</button>
         <button class="pager" id="nextSeason" type="button" aria-label="下一季">下一季 ›</button>
         <button class="pager" id="nowSeasonBtn" type="button" title="回到当前季度">本季</button>
         <span class="hint" id="dataHint"></span>
+      </div>
+      <!-- 季度直达：原来只能一季一季翻，从 2026 秋 回到 2020 冬 要点 27 次。
+           年份一行横向可选，季节四格；选中即应用并关闭。 -->
+      <div class="season-picker" id="seasonPicker" role="listbox" aria-label="选择季度" hidden>
+        <div class="sp-row" id="spYears" role="group" aria-label="年份"></div>
+        <div class="sp-row sp-seasons" id="spSeasons" role="group" aria-label="季度"></div>
       </div>
 
       <!-- 我的番剧：清单工具条 -->
@@ -126,6 +133,15 @@
              chips 是 #filters 的兄弟节点，折叠时已生效的筛选依然看得见、可单独移除。 -->
         <button class="btn filter-toggle" id="filterToggle" type="button" aria-expanded="true" aria-controls="filters" hidden>筛选</button>
         <div class="filters" id="filters">
+          <!-- 季度筛选（v5.6）：用户要「检索也能按季度筛」。
+               注意与番组表的 y/s 是两套状态——番组表的季度是「版次」，检索的季度是「可选收窄」。
+               共用 state.year/season 会让检索一进去就被当前季度（2026 秋）收窄，
+               1 万余条变几十条，连带打断搜索排除词与节目单跳转等断言。
+               所以这里用独立的 state.qYear/qSeason，默认 'all'，保持「默认覆盖全库」。 -->
+          <span class="sel"><select id="qYear" aria-label="季度年份"><option value="all">全部年份</option></select></span>
+          <span class="sel"><select id="qSeason" aria-label="季度"><option value="all">全部季度</option>
+            <option value="1">冬季</option><option value="4">春季</option>
+            <option value="7">夏季</option><option value="10">秋季</option></select></span>
           <span class="sel"><select id="platform" aria-label="平台类型"><option value="all">全部类型</option></select></span>
           <span class="sel"><select id="region" aria-label="地区"><option value="all">全部地区</option></select></span>
           <span class="sel"><select id="genre" aria-label="题材"><option value="all">全部题材</option></select></span>
@@ -406,9 +422,12 @@
   // tab 是三个一级入口：season 本季番组表 / mine 我的番剧 / all 全库检索。
   // 视图、分组、清单排序三项已随改版取消（宪章第 2 节），不再有对应状态。
   var state = {
-    tab: 'season',
+    tab: 'mine',
     year: bootPeriod.y,
     season: bootPeriod.s,
+    // 检索专用季度（默认全部）：与番组表版次解耦，避免一进检索就被当前季度收窄
+    qYear: 'all',
+    qSeason: 'all',
     platform: 'all',
     region: 'all',
     genre: 'all',
@@ -1082,6 +1101,17 @@
   function syncControls() {
     searchEl.value = state.q;
     syncSearchClear();
+    // 季度两列懒生成：年份范围随 META 变化，只填一次；之后仅同步选中值
+    var qy = $('qYear');
+    if (qy && qy.options.length <= 1) {
+      var sy = META.startYear || 1990;
+      var ey = META.endYear || new Date().getFullYear();
+      var h = '<option value="all">全部年份</option>';
+      for (var yy = ey; yy >= sy; yy -= 1) h += '<option value="' + yy + '">' + yy + ' 年</option>';
+      qy.innerHTML = h;
+    }
+    if (qy) qy.value = state.qYear;
+    if ($('qSeason')) $('qSeason').value = state.qSeason;
     $('platform').value = state.platform;
     $('region').value = state.region;
     $('genre').value = state.genre;
@@ -1678,7 +1708,9 @@
   // 筛选结果缓存：每次打开详情、按 ←/→ 切换都会重跑全库过滤 + 排序（近万条），状态没变时直接复用
   var listCache = { key: '', list: null };
   function listFingerprint() {
-    return [state.tab, state.year, state.season, state.platform, state.region, state.genre, state.sort,
+    // v5.6：必须包含检索专用季度。漏了它，filteredList() 的缓存永远不会因季度变化而失效
+    // —— 过滤代码跑了，返回的却是上一次的结果（表现为「选了 2020 冬，条数纹丝不动」）。
+    return [state.tab, state.year, state.season, state.qYear, state.qSeason, state.platform, state.region, state.genre, state.sort,
       state.status, state.onlyMine, state.highScore, state.hideMine, state.q,
       mapRev, DATA.length, fullReady ? 1 : 0].join('|');
   }
@@ -1739,6 +1771,14 @@
     // 带着这些条件切过去时不应暗中影响结果。全库检索不按年份季度收窄——
     // 季度是番组表的版次，检索要覆盖 10438 条全库。
     if (state.tab === 'all') {
+      // 季度收窄（可选，默认 all）：只在用户显式选择后生效，保持「默认覆盖全库」。
+      // 年份/季度一律从首播日期推导（yearOf/quarterOf），与番组表翻版同一口径。
+      if (state.qYear !== 'all') {
+        list = list.filter(function (x) { return String(yearOf(x.d)) === state.qYear; });
+      }
+      if (state.qSeason !== 'all') {
+        list = list.filter(function (x) { return String(quarterOf(x.d)) === state.qSeason; });
+      }
       if (state.platform !== 'all') {
         list = list.filter(function (x) { return x.p === state.platform; });
       }
@@ -2457,7 +2497,7 @@
       state.season = cp.s;
     }
     // 「显示更多」展开的条数：只有筛选条件真正变化才收回第一批，否则任何一次重渲染都会把列表缩回去
-    var listKey = [state.tab, state.year, state.season, state.platform, state.region, state.genre, state.sort,
+    var listKey = [state.tab, state.year, state.season, state.qYear, state.qSeason, state.platform, state.region, state.genre, state.sort,
       state.status, state.onlyMine, state.highScore, state.hideMine, state.q, state.bulk ? 1 : 0].join('|');
     var listChanged = listKey !== lastListKey;
     if (listChanged) {
@@ -2490,6 +2530,8 @@
     // 筛选按钮与「清除筛选」共用一套计数（先算：折叠开关的文案要用它）
     var filterCount = (state.platform !== 'all' ? 1 : 0) + (state.region !== 'all' ? 1 : 0) +
       (state.genre !== 'all' ? 1 : 0) +
+      // 季度两列合成一个条件：只选年或只选季都算一处
+      ((state.qYear !== 'all' || state.qSeason !== 'all') ? 1 : 0) +
       (state.status !== 'all' ? 1 : 0) + (state.onlyMine ? 1 : 0) +
       (state.highScore ? 1 : 0) + (state.hideMine ? 1 : 0) + (state.q.trim() ? 1 : 0);
     // 窄屏筛选折叠（P0-4 前置）：≤768px 默认收起，由 #filterToggle 展开；
@@ -3072,6 +3114,16 @@
     if (btn) setTab(btn.dataset.tab);
   });
 
+  $('qYear').addEventListener('change', function (e) {
+    state.qYear = e.target.value;
+    render();
+  });
+
+  $('qSeason').addEventListener('change', function (e) {
+    state.qSeason = e.target.value;
+    render();
+  });
+
   $('platform').addEventListener('change', function (e) {
     state.platform = e.target.value;
     render();
@@ -3127,6 +3179,8 @@
 
   // 一键清除平台/地区/题材/状态/勾选/搜索；不碰当前版次（那是番组表的翻版位置）
   $('clearFiltersBtn').addEventListener('click', function () {
+    state.qYear = 'all';
+    state.qSeason = 'all';
     state.platform = 'all';
     state.region = 'all';
     state.genre = 'all';
@@ -3683,6 +3737,93 @@
 
   $('prevSeason').addEventListener('click', function () { shiftQuarter(-1); });
   $('nextSeason').addEventListener('click', function () { shiftQuarter(1); });
+
+  // 季度直达（v5.6）：原来只能一季一季翻 —— 从 2026 秋 回到 2020 冬 要点 27 次「上一季」，
+  // 且没有任何地方能直接指定季度。这里给一个年份 + 季节的两段式选择器。
+  var spOpen = false;
+  var spPendingYear = null;  // 两段式：点年份只暂存并高亮，点季节才真正应用
+  function spPickYear() {
+    return spPendingYear || (parseInt(state.year, 10) || (META.endYear || new Date().getFullYear()));
+  }
+  function applyPeriod(y, s) {
+    var start = META.startYear || 1990;
+    var end = META.endYear || new Date().getFullYear();
+    if (y < start || y > end) { toast('这一季没有数据'); return; }
+    state.year = String(y);
+    state.season = String(s);
+    spPendingYear = null;
+    render();
+  }
+  function renderSeasonPicker() {
+    var start = META.startYear || 1990;
+    var end = META.endYear || new Date().getFullYear();
+    var curY = spPickYear();
+    var years = $('spYears');
+    var seasons = $('spSeasons');
+    if (!years || !seasons) return;
+    var yHtml = '';
+    for (var y = end; y >= start; y -= 1) {
+      yHtml += '<button class="sp-year' + (y === curY ? ' on' : '') + '" type="button" role="option" aria-selected="' +
+        (y === curY ? 'true' : 'false') + '" data-spy="' + y + '">' + y + '</button>';
+    }
+    years.innerHTML = yHtml;
+    var SEQ = [['1', '冬'], ['4', '春'], ['7', '夏'], ['10', '秋']];
+    var sHtml = '';
+    SEQ.forEach(function (p) {
+      var on = String(state.season) === p[0];
+      sHtml += '<button class="sp-season' + (on ? ' on' : '') + '" type="button" role="option" aria-selected="' +
+        (on ? 'true' : 'false') + '" data-sps="' + p[0] + '">' + p[1] + '</button>';
+    });
+    seasons.innerHTML = sHtml;
+  }
+  function setSeasonPicker(open) {
+    var box = $('seasonPicker');
+    var btn = $('seasonPick');
+    if (!box || !btn) return;
+    spOpen = !!open;
+    if (open) { spPendingYear = null; renderSeasonPicker(); }
+    box.hidden = !open;
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      var first = box.querySelector('.sp-year.on') || box.querySelector('button');
+      if (first) { try { first.focus({ preventScroll: true }); } catch (e) { first.focus(); } }
+    } else {
+      try { btn.focus({ preventScroll: true }); } catch (e) { btn.focus(); }
+    }
+  }
+  if ($('seasonPick')) {
+    $('seasonPick').addEventListener('click', function () { setSeasonPicker(!spOpen); });
+  }
+  if ($('spYears')) {
+    $('spYears').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-spy]');
+      if (!b) return;
+      // 只暂存并高亮，不应用、不关闭：两段式的第一段
+      spPendingYear = parseInt(b.getAttribute('data-spy'), 10);
+      var all = this.querySelectorAll('[data-spy]');
+      for (var i = 0; i < all.length; i += 1) {
+        var on = all[i] === b;
+        all[i].classList.toggle('on', on);
+        all[i].setAttribute('aria-selected', on ? 'true' : 'false');
+      }
+    });
+  }
+  if ($('spSeasons')) {
+    $('spSeasons').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-sps]');
+      if (!b) return;
+      applyPeriod(spPickYear(), b.getAttribute('data-sps'));
+      setSeasonPicker(false);
+    });
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && spOpen) { setSeasonPicker(false); }
+  });
+  document.addEventListener('click', function (e) {
+    if (!spOpen) return;
+    if (e.target.closest('#seasonPicker') || e.target.closest('#seasonPick')) return;
+    setSeasonPicker(false);
+  });
 
   function syncSettingsUI() {
     var seg = $('fontSeg');
@@ -5531,12 +5672,21 @@
   // 只提示一次（同一 waiting worker 不重复弹），不自动 reload，避免打断用户。
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js').then(function (reg) {
+      // updateViaCache:'none'：sw.js 本身不走 HTTP 缓存，否则 max-age 内检查不到新版本
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
         var announcedFor = null;
         function announceUpdate(worker) {
           if (!worker || announcedFor === worker) return;
           announcedFor = worker;
-          toast('新版本已就绪', { label: '刷新', fn: function () { location.reload(); } }, { quiet: true });
+          toast('新版本已就绪', {
+            label: '刷新',
+            // SW 不自动 skipWaiting：先通知它接管再 reload，否则旧 SW 继续控制新页面
+            fn: function () {
+              announcedFor = null;
+              worker.postMessage({ type: 'SKIP_WAITING' });
+              location.reload();
+            }
+          }, { quiet: true });
         }
         if (reg.waiting && navigator.serviceWorker.controller) announceUpdate(reg.waiting);
         reg.addEventListener('updatefound', function () {
@@ -5545,6 +5695,11 @@
           next.addEventListener('statechange', function () {
             if (next.state === 'installed' && navigator.serviceWorker.controller) announceUpdate(next);
           });
+        });
+        // 长驻标签页：回到前台且联网时主动查一次更新
+        document.addEventListener('visibilitychange', function () {
+          if (document.visibilityState !== 'visible' || navigator.onLine === false) return;
+          reg.update().catch(function () {});
         });
       }).catch(function () {});
     });

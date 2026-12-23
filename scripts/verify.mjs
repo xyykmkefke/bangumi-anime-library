@@ -223,14 +223,20 @@ await acquireBrowserLock({ label: 'verify' });
       return res;
     };
 
-    // 等待首页渲染：默认入口是「本季番组表」，条目是七栏里的 .row 行
+    // 默认入口在本版改为「我的番剧」（产品变更，初始 aria-pressed 已随之互换）。
+    // 本套件其余断言均基于「本季番组表」的七栏 .row，故首屏先切回 season 建立基线。
+    // 首载 URL 由 spawn 固定为根、无预备就绪等待，点击可能早于监听挂载，故重试点击直到 season 生效。
     let cards = 0;
-    for (let i = 0; i < 80; i += 1) {
+    for (let i = 0; i < 120; i += 1) {
       try {
-        cards = await cdp.evaluate("document.querySelectorAll('#schedule .row').length");
+        await cdp.evaluate(`(() => {
+          const b = document.querySelector('.navitem[data-tab="season"]');
+          if (b && b.getAttribute('aria-pressed') !== 'true') b.click();
+        })()`).catch(() => {});
+        cards = await cdp.evaluate("document.querySelectorAll('#schedule .row').length").catch(() => 0);
         if (cards > 0) break;
       } catch {}
-      await sleep(250);
+      await sleep(200);
     }
 
     // 首屏只加载最近一年，完整数据应在首屏之后补齐
@@ -1283,7 +1289,7 @@ await acquireBrowserLock({ label: 'verify' });
         window.Date = FakeDate;
       })();`,
     });
-    await cdp.evaluate("localStorage.removeItem('yuc_prefs_v1'); history.replaceState(null, '', location.pathname); true");
+    await cdp.evaluate("localStorage.removeItem('yuc_prefs_v1'); history.replaceState(null, '', location.pathname + '#tab=season'); true");
     await cdp.send('Page.reload');
     let bootQuarter = '';
     for (let i = 0; i < 80; i += 1) {
@@ -5941,7 +5947,7 @@ await acquireBrowserLock({ label: 'verify' });
     await cdp.send('Network.enable').catch(() => {});
     await cdp.send('Network.setCacheDisabled', { cacheDisabled: true }).catch(() => {});
     await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*anime-data.js*' }] });
-    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/?detail-window=1` });
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/?detail-window=1#tab=season` });
     let detailCards = 0;
     for (let i = 0; i < 120; i += 1) {
       const n = await cdp.evaluate("document.querySelectorAll('#schedule .row, #grid .row').length").catch(() => 0);
@@ -6037,7 +6043,7 @@ await acquireBrowserLock({ label: 'verify' });
       })();`,
     });
     const hostileId = hostileDoc.result.identifier;
-    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/?hostile=1` });
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/?hostile=1#tab=all` });
     let hostileCards = 0;
     for (let i = 0; i < 120; i += 1) {
       const n = await cdp.evaluate("window.__PROBE_HOSTILE_DOC === 1 && document.querySelectorAll('#grid .row').length").catch(() => 0);
@@ -6143,7 +6149,7 @@ await acquireBrowserLock({ label: 'verify' });
     // 用户以为在移出，实际又加了一条新的（加入时间、进度都重置）。
     // 用真实的 storage 事件路径复现另一个标签页：先直接改盘上的清单与墓碑，再派发事件。
     await cdp.evaluate("localStorage.removeItem('yuc_my_anime_v1'); localStorage.removeItem('yuc_deleted_v1'); localStorage.removeItem('yuc_prefs_v1'); true");
-    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/?cross-tab-detail=1` });
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/?cross-tab-detail=1#tab=season` });
     let crossCards = 0;
     for (let i = 0; i < 120; i += 1) {
       const n = await cdp.evaluate("document.querySelectorAll('#schedule .row, #grid .row').length").catch(() => 0);
@@ -6621,7 +6627,7 @@ await acquireBrowserLock({ label: 'verify' });
       }
       return 0;
     };
-    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/?debug=0` });
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/?debug=0#tab=season` });
     const probeOffCards = await waitRows();
     const probeOff = await cdp.evaluate(probeShape).catch((e) => JSON.stringify({ err: e.message }));
     check(
@@ -6629,7 +6635,7 @@ await acquireBrowserLock({ label: 'verify' });
       probeOffCards > 0 && probeOff === '{"probe":"undefined","ready":"undefined"}',
       probeOff,
     );
-    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/` });
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/#tab=season` });
     const probeOnCards = await waitRows();
     const probeOn = await cdp.evaluate(probeShape).catch((e) => JSON.stringify({ err: e.message }));
     check(
