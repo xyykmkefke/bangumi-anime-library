@@ -1020,8 +1020,10 @@
   @media (max-width: 900px) {
     .page { grid-template-columns: minmax(0, 1fr); }
     .page-main { padding-right: 0; }
-    .schedule { grid-template-columns: minmax(0, 1fr); }
-    .schedule .col { border-left: 1px solid var(--rule-soft); }
+    /* 2026-12-24 收尾轮：移动端七栏表改「横切日」——横向滚动 + 吸附，默认停在今天（见 index.html 的 initScheduleMobileSnap） */
+    .schedule { grid-template-columns: repeat(7, minmax(0, 86vw)); overflow-x: auto; scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch; }
+    .schedule .col { scroll-snap-align: start; border-left: 1px solid var(--rule-soft); }
+    .schedule .col.unset { grid-column: auto; }
     /* 浮层在移动端继续覆盖（不再回落到 static 的整页底部）：宽度收到视口内 */
     .program { width: min(420px, 94vw); }
     /* 单栏断点：【A-7】取消标题 min-height，让标题按实际行数收缩，一屏条目数不再被腰斩 */
@@ -2552,3 +2554,6 @@ html[data-motion="reduced"] *::after {
 }
 /* 备份提醒的窄屏副本：跟「数据」组同一行读，字号与组名一致，不再抢一条行高 */
 .toolgroup-note { font-size: 12px; color: var(--ink-2); }
+
+/* 2026-12-24 收尾轮：N08-NonText —— 顶部工具按钮 border-top 对比度 <3:1，提到 --ink-2 */
+#skipLink, #headerSearchBtn, .tool { border-top-color: var(--ink-2); }

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-+Y9P9aJdSKZ4DCNxuMOPpDCjaT29hZLcfpdXXypJ7S0=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-qSGvBxUDW1mXtBuVIMY2CJyp80J1g9mRLy4s0mo9LG4=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -5927,6 +5927,23 @@
     window.__bgmTrash = { open: trashOpen, close: trashClose, restore: trashRestore, count: trashCount };
   }
   trashInit();
+
+  // 2026-12-24 收尾轮：移动端七栏表「横切日」——首次渲染后停在今天那一栏，用户滑动后不再抢滚动
+  (function initScheduleMobileSnap() {
+    var el = document.getElementById('schedule');
+    if (!el || !window.MutationObserver) return;
+    var todayIdx = (new Date().getDay() + 6) % 7; // 周一=0
+    var userMoved = false;
+    el.addEventListener('touchstart', function () { userMoved = true; }, { passive: true });
+    el.addEventListener('wheel', function () { userMoved = true; }, { passive: true });
+    var obs = new MutationObserver(function () {
+      if (userMoved || window.innerWidth > 900) return;
+      var col = el.querySelectorAll('.col')[todayIdx];
+      if (!col) return;
+      el.scrollLeft = col.offsetLeft - el.offsetLeft;
+    });
+    obs.observe(el, { childList: true });
+  })();
 })();
 </script>
 </body>
