@@ -213,12 +213,18 @@ async function main() {
     for (let i = 0; i < 200; i += 1) {
       readyNote = await cdp.evaluate(`(() => {
         if (window.__FULL_DATA_READY !== true) return 'not-ready';
-        const titles = [...document.querySelectorAll('#grid .row .row-title')].map((n) => n.textContent);
+        const rowEls = [...document.querySelectorAll('#grid .row')];
+        const titles = rowEls.map((r) => { const n = r.querySelector('.row-title'); return n ? n.textContent : ''; });
+        // 命中按条目 id 判定而不是标题字面包含 sample.kw：kw 取自日文原名 item.n 的前 4 字，
+        // 而列表标题优先显示中文译名（如「第20回…」的 cn 是「第二十届…」），两者字面不同
+        // 但搜索同时匹配 n 与 cn，结果本来就是正确的那 1 条。
+        const ids = rowEls.map((r) => String(r.dataset.id || ''));
         return JSON.stringify({
           total: (window.ANIME_DATA || []).length,
           q: document.getElementById('search').value,
           rows: titles.length,
-          hit: titles.some((t) => t.includes(${JSON.stringify(sample.kw)})),
+          sampleId: ${JSON.stringify(String(sample.id))},
+          hit: ids.includes(${JSON.stringify(String(sample.id))}),
         });
       })()`);
       if (readyNote !== 'not-ready') {

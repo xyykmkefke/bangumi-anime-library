@@ -418,6 +418,11 @@ async function main() {
       if (!ok) console.log(`    最后动作：${r.last.join(' → ')}`);
     }
     console.log(`  ${jsErrors.length === 0 ? '✓' : '✗'} 无 JS 异常 → ${jsErrors.length}`);
+    for (const e of jsErrors.slice(0, 8)) {
+      const d = e.params && e.params.exceptionDetails;
+      const desc = (d && d.exception && (d.exception.description || d.exception.value)) || (d && d.text) || JSON.stringify(e.params).slice(0, 200);
+      console.log('    [exception] ' + String(desc).split('\n').slice(0, 3).join(' | ').slice(0, 300));
+    }
     const failed = results.filter((r) => r.problems.length).length + (jsErrors.length ? 1 : 0);
     console.log(`\n结果：${results.length + 1 - failed}/${results.length + 1} 通过`);
     if (failed) process.exitCode = 1;

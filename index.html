@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>番剧库 · 我的追番</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-r01UbEsu8xY/Uzq/WAbzpxgzHVDcGJelcyKJPRtDDQ4=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-+Y9P9aJdSKZ4DCNxuMOPpDCjaT29hZLcfpdXXypJ7S0=' https://gcore.jsdelivr.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://gist.githubusercontent.com https://gcore.jsdelivr.net https://cdn.jsdelivr.net; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" as="script" href="data/anime-lite.js" fetchpriority="high">
 <link rel="preload" as="font" type="font/woff2" href="fonts/noto-serif-sc-700.woff2" crossorigin>
@@ -2208,6 +2208,7 @@
     });
     if (kind === 'remove') {
       ids.forEach(function (id) {
+        if (myMap[id]) trashPut(id, myMap[id]);
         delete myMap[id];
         markDeleted(id);
       });
@@ -2229,7 +2230,7 @@
     toast('已' + verb + ' ' + ids.length + ' 部', {
       label: '撤销',
       fn: function () {
-        ids.forEach(function (id) { clearDeleted(id); });
+        ids.forEach(function (id) { trashDrop(id); clearDeleted(id); });
         Object.keys(snapshot).forEach(function (id) { myMap[id] = restoredEntry(snapshot[id]); });
         ids.forEach(function (id) {
           if (!snapshot[id]) delete myMap[id];
@@ -2975,6 +2976,7 @@
     var name = item.cn || item.n;
     if (myMap[id]) {
       var prev = myMap[id];
+      trashPut(id, prev);
       delete myMap[id];
       markDeleted(id);
       saveMine();
@@ -2982,6 +2984,7 @@
       toast('已取消收藏：' + name, {
         label: '撤销',
         fn: function () {
+          trashDrop(id);
           myMap[id] = restoredEntry(prev);
           clearDeleted(id);
           saveMine();
@@ -3013,6 +3016,7 @@
     if (!item) return;
     if (myMap[id]) {
       var prev = myMap[id];
+      trashPut(id, prev);
       delete myMap[id];
       markDeleted(id);
       saveMine();
@@ -3020,6 +3024,7 @@
       toast('已移出我的番剧：' + (item.cn || item.n), {
         label: '撤销',
         fn: function () {
+          trashDrop(id);
           myMap[id] = restoredEntry(prev);
           clearDeleted(id);
           saveMine();
@@ -3764,6 +3769,7 @@
     var name = item.cn || item.n;
     if (myMap[id]) {
       var dprev = myMap[id];
+      trashPut(id, dprev);
       delete myMap[id];
       markDeleted(id);
       saveMine();
@@ -3775,6 +3781,7 @@
       toast('已移除：' + name, {
         label: '撤销',
         fn: function () {
+          trashDrop(id);
           myMap[id] = restoredEntry(dprev);
           clearDeleted(id);
           if (!saveMine()) return;
@@ -5787,6 +5794,139 @@
       }).catch(function () {});
     });
   }
+
+  // ---- 回收站（本地保留 7 天，跨刷新可恢复）----
+  // 只存本机：不参与导出，也不上云。恢复时写回 myMap 并清除删除墓碑，
+  // 让记录以新的 u 时间戳正常参与后续同步，避免刚恢复又被远端 tombstone 删掉。
+  var TRASH_KEY = 'yuc_bgm_trash_v1';
+  var TRASH_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+  function trashEsc(x) { return String(x).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function trashLoad() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(TRASH_KEY) || '{}');
+      return (raw && typeof raw === 'object') ? raw : {};
+    } catch (e) { return {}; }
+  }
+  var myTrash = trashLoad();
+  function trashPersist() {
+    try { localStorage.setItem(TRASH_KEY, JSON.stringify(myTrash)); } catch (e) {}
+    trashSyncBadges();
+  }
+  function trashPrune() {
+    var now = Date.now(), changed = false;
+    Object.keys(myTrash).forEach(function (k) {
+      var it = myTrash[k];
+      if (!it || !it.entry || !it.deletedAt || now - it.deletedAt > TRASH_KEEP_MS) { delete myTrash[k]; changed = true; }
+    });
+    if (changed) trashPersist();
+    return changed;
+  }
+  function trashPut(id, entry) {
+    if (!entry) return;
+    try {
+      myTrash[String(id)] = { entry: JSON.parse(JSON.stringify(entry)), deletedAt: Date.now() };
+      trashPersist();
+    } catch (e) {}
+  }
+  function trashDrop(id) {
+    if (!myTrash[String(id)]) return;
+    delete myTrash[String(id)];
+    trashPersist();
+  }
+  function trashRestore(id) {
+    id = String(id);
+    var t = myTrash[id];
+    if (!t) return false;
+    var rec = JSON.parse(JSON.stringify(t.entry));
+    rec.u = Date.now();
+    myMap[id] = restoredEntry(rec);
+    delete myTrash[id];
+    clearDeleted(id);
+    trashPersist();
+    saveMine();
+    render();
+    trashRender();
+    var it = byId.get(id) || {};
+    toast('已从回收站恢复：' + (it.cn || it.n || id));
+    return true;
+  }
+  function trashCount() { trashPrune(); return Object.keys(myTrash).length; }
+  function trashSyncBadges() {
+    var n = Object.keys(myTrash).length;
+    var list = document.querySelectorAll('[data-trash-open]');
+    for (var i = 0; i < list.length; i++) list[i].textContent = '回收站（' + n + '）';
+  }
+  function trashRender() {
+    trashPrune();
+    var box = document.getElementById('trashList');
+    if (!box) return;
+    var keys = Object.keys(myTrash).sort(function (a, b) { return myTrash[b].deletedAt - myTrash[a].deletedAt; });
+    if (!keys.length) {
+      box.innerHTML = '<p class="trash-empty">回收站为空。移出的条目会在本机保留 7 天，可在刷新后到这里恢复。</p>';
+      return;
+    }
+    box.innerHTML = keys.map(function (k) {
+      var it = byId.get(k) || {};
+      var title = it.cn || it.n || k;
+      var left = Math.max(0, Math.ceil((myTrash[k].deletedAt + TRASH_KEEP_MS - Date.now()) / 86400000));
+      return '<div class="trash-row" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid rgba(127,127,127,.25)">' +
+        '<span>' + trashEsc(title) + ' <small>剩余 ' + left + ' 天</small></span>' +
+        '<button type="button" class="btn" data-trash-restore="' + trashEsc(k) + '">恢复</button></div>';
+    }).join('');
+  }
+  function trashOpen() {
+    var ov = document.getElementById('trashOverlay');
+    if (!ov) return;
+    ov.hidden = false;
+    ov.style.display = 'flex';
+    trashRender();
+    trashSyncBadges();
+    var c = document.getElementById('trashClose');
+    if (c) c.focus();
+  }
+  function trashClose() {
+    var ov = document.getElementById('trashOverlay');
+    if (!ov) return;
+    ov.hidden = true;
+    ov.style.display = 'none';
+  }
+  function trashInit() {
+    if (document.getElementById('trashOverlay')) return;
+    var ov = document.createElement('div');
+    ov.id = 'trashOverlay';
+    ov.setAttribute('role', 'dialog');
+    ov.setAttribute('aria-modal', 'true');
+    ov.setAttribute('aria-label', '回收站');
+    ov.style.cssText = 'position:fixed;inset:0;z-index:400;background:rgba(0,0,0,.45);align-items:center;justify-content:center;padding:16px;';
+    ov.hidden = true;
+    ov.style.display = 'none';
+    ov.innerHTML = '<div class="trash-box" style="max-width:560px;width:100%;max-height:70vh;overflow:auto;background:#f7f2e7;color:#2b2620;border:1px solid #2b2620;padding:16px">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><b>回收站（本机保留 7 天）</b>' +
+      '<button type="button" class="btn" id="trashClose">关闭</button></div>' +
+      '<div id="trashList"></div></div>';
+    document.body.appendChild(ov);
+    var actions = document.querySelector('#settingsModal .settings-actions');
+    if (actions) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn'; b.setAttribute('data-trash-open', '1');
+      actions.insertBefore(b, actions.firstChild);
+    }
+    document.addEventListener('click', function (e) {
+      var t = e.target;
+      if (!t || !t.closest) return;
+      if (t.closest('[data-trash-open]')) { trashOpen(); return; }
+      if (t.closest('#trashClose') || t === ov) { trashClose(); return; }
+      var rb = t.closest('[data-trash-restore]');
+      if (rb) { trashRestore(rb.getAttribute('data-trash-restore')); return; }
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && ov.style.display !== 'none') { trashClose(); }
+    });
+    trashPrune();
+    trashSyncBadges();
+    window.__bgmTrash = { open: trashOpen, close: trashClose, restore: trashRestore, count: trashCount };
+  }
+  trashInit();
 })();
 </script>
 </body>

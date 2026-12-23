@@ -390,13 +390,15 @@ async function main() {
     await cdp.send('Runtime.enable');
     await cdp.send('Page.enable');
 
-    // 等待渲染与全库补齐。判据按改版后的结构：番组表 / 全库检索的条目行是 .row
-    // （旧版是 .card，改版后已不存在——用旧判据会永远等不到「就绪」）。
-    // 全库数据要等 CDN 主源 → 备用源 → 同源兜底，CDN 不可达时可能超过 20s，这里给 60s。
+    // 等待渲染与全库补齐。默认页签已改为「我的番剧」（5bb9ad3），空收藏时首屏渲染的是
+    // 空态而不是 .row，旧判据「#schedule/#grid 有 .row」会在全新 profile 上永远等不到。
+    // 改为校验应用已完成首轮渲染（#resultCount 有值且网格/番组表已撤掉 aria-busy）且全库就绪；
+    // 下方随后会预置 8 条收藏并 reload，12 个状态各自仍有 setup 强校验与覆盖量下限 300。
+    // 全库数据在 localhost 走同源 data/anime-data.js，这里给 60s 余量防并发排队。
     let firstReady = false;
     for (let i = 0; i < 240; i += 1) {
       try {
-        if (await cdp.evaluate("document.querySelectorAll('#schedule .row, #grid .row').length > 0 && window.__FULL_DATA_READY === true")) {
+        if (await cdp.evaluate("window.__FULL_DATA_READY === true && document.getElementById('resultCount') && document.getElementById('resultCount').textContent.trim() !== ''")) {
           firstReady = true;
           break;
         }
@@ -422,10 +424,12 @@ async function main() {
       localStorage.setItem('yuc_my_anime_v1', JSON.stringify(pick));
       localStorage.removeItem('yuc_deleted_v1');
     })()`);
+    // 清掉旧 window 上的标记，避免 reload 尚未导航完成时在旧上下文里读到残留的 true
+    await cdp.evaluate('window.__FULL_DATA_READY = false; true').catch(() => {});
     await cdp.send('Page.reload');
     for (let i = 0; i < 240; i += 1) {
       try {
-        if (await cdp.evaluate('window.__FULL_DATA_READY === true')) break;
+        if (await cdp.evaluate('window.__FULL_DATA_READY === true && document.querySelectorAll("#grid .row").length > 0')) break;
       } catch {}
       await sleep(250);
     }
