@@ -19,7 +19,9 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # 148 个季度缓存实测抓取约 47 分钟（mtime 12:50:18 → 13:37:30）；
+    # 单季最坏 30s×4 次重试 + 退避约 129s。40 分钟会在中途被取消，留足余量设 90。
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -30,6 +32,18 @@ jobs:
 
       - name: 安装依赖
         run: npm ci
+
+      # 季度缓存 data/build 不入库；持久化后每周只重抓缺失/损坏的季度，
+      # 避免每次冷启动全量抓 148 季度（约 47 分钟）逼近超时。
+      # key 带 run_id 保证每周回写滚动更新；前缀绑定抓取脚本 hash，
+      # readCache 格式或口径变更时旧缓存自动失效重建。
+      - name: 恢复季度缓存（data/build）
+        uses: actions/cache@v4
+        with:
+          path: data/build
+          key: bangumi-quarter-cache-${{ runner.os }}-v2-${{ hashFiles('scripts/fetch-bangumi.mjs') }}-${{ github.run_id }}
+          restore-keys: |
+            bangumi-quarter-cache-${{ runner.os }}-v2-${{ hashFiles('scripts/fetch-bangumi.mjs') }}-
 
       - name: 抓取 + 构建 + 数据校验
         # fetch-data 内置缩水保护：合并条数不足现有 90% 默认拒写并退出非 0。
@@ -48,11 +62,13 @@ jobs:
           commit_message: "chore(data): 定时自动刷新"
 
       - name: 失败时告警
-        if: failure()
+        # timeout-minutes 取消时结论是 cancelled，failure() 不成立会静默漏告警（2026-12-21 实证）
+        if: ${{ failure() || cancelled() }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CONCLUSION: ${{ github.run_conclusion || job.status }}
         run: |
-          body="定时数据刷新失败（$(date -u +%Y-%m-%dT%H:%MZ)），线上保留上一次成功数据。日志：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          body="定时数据刷新失败（结论 ${CONCLUSION:-unknown}，$(date -u +%Y-%m-%dT%H:%MZ)），线上保留上一次成功数据。日志：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           num=$(gh issue list --state open --search "数据刷新失败 in:title" --json number --jq '.[0].number // empty')
           if [ -n "$num" ]; then
             gh issue comment "$num" --body "$body"

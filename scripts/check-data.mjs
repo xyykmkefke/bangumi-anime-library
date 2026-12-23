@@ -7,6 +7,7 @@ import path from 'node:path';
 import { assertFlags } from './args.mjs';
 import { GENRES } from './genres.mjs';
 import { liteRows } from './build-lite.mjs';
+import { isRealDate } from './lib/data-kit.mjs';
 
 
 // 参数校验先于一切：拼错的开关不能被当成「没传」（见 scripts/args.mjs）
@@ -23,6 +24,9 @@ const metaMatch = raw.match(/window\.ANIME_META\s*=\s*(\{[\s\S]*?\});/);
 const meta = metaMatch ? JSON.parse(metaMatch[1]) : null;
 
 const GENRE_IDS = new Set(GENRES.map((g) => g.id));
+
+// isRealDate 来自 ./lib/data-kit.mjs（与 fetch-bangumi 同口径，单一真源）
+
 const label = {
   duplicate: '重复 ID',
   date: '非法日期',
@@ -36,9 +40,10 @@ const label = {
   weekday: '放送星期异常',
   lite: '首屏数据与全库不一致',
   meta: 'META 与数据不一致',
+  coverage: '数据总量与覆盖率不足',
 };
 const issues = {
-  duplicate: [], date: [], score: [], eps: [], title: [], id: [], genre: [], leak: [], alias: [], weekday: [], lite: [], meta: [],
+  duplicate: [], date: [], score: [], eps: [], title: [], id: [], genre: [], leak: [], alias: [], weekday: [], lite: [], meta: [], coverage: [],
 };
 const seen = new Map();
 
@@ -48,7 +53,7 @@ data.forEach((x, idx) => {
   if (seen.has(String(x.i))) issues.duplicate.push(`${x.i}（#${seen.get(String(x.i))} 与 #${idx}）`);
   else seen.set(String(x.i), idx);
   const d = String(x.d || '');
-  if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) issues.date.push(`${x.i}:${d}`);
+  if (d && !isRealDate(d)) issues.date.push(`${x.i}:${d}`);
   if (x.s != null && (Number(x.s) < 0 || Number(x.s) > 10)) issues.score.push(`${x.i}:${x.s}`);
   if (x.e != null && (!Number.isInteger(Number(x.e)) || Number(x.e) < 0)) issues.eps.push(`${x.i}:${x.e}`);
   if (!String(x.cn || '').trim() && !String(x.n || '').trim()) issues.title.push(String(x.i));
@@ -144,23 +149,40 @@ try {
   issues.lite.push(`无法核对首屏数据：${e.message}`);
 }
 
-const total = Object.values(issues).reduce((n, arr) => n + arr.length, 0);
-Object.keys(issues).forEach((key) => {
-  const arr = issues[key];
-  if (arr.length) console.log(`FAIL ${label[key]}：${arr.length} 条，示例 ${arr.slice(0, 5).join(', ')}`);
-});
+// ---- 总量与覆盖率底线：防骤降，不追求完美 ----
+// 逐条校验全过也可能是「大片缓存丢失但条数还在」的假象；空库还会让覆盖率分母为 0 输出 NaN%。
+// 分母为 0 时一律按 0 处理，不能因此退出 0。
+const rate = (n) => (data.length ? n / data.length : 0);
+const pct = (n) => `${(rate(n) * 100).toFixed(1)}%`;
+const MIN_ROWS = 10000;
+if (data.length < MIN_ROWS) issues.coverage.push(`条目总数 ${data.length} < ${MIN_ROWS}`);
 
 const withGenre = data.filter((x) => Array.isArray(x.tg) && x.tg.length).length;
 const genreCounts = {};
 data.forEach((x) => (x.tg || []).forEach((g) => { genreCounts[g] = (genreCounts[g] || 0) + 1; }));
 const dist = GENRES.filter((g) => genreCounts[g.id])
   .map((g) => `${g.label} ${genreCounts[g.id]}`).join(' · ');
-console.log(`题材覆盖：${withGenre}/${data.length}（${(withGenre / data.length * 100).toFixed(1)}%）`);
-console.log(`题材分布：${dist || '无'}`);
-// 放送星期覆盖率随年份衰减（2026 季度 83% → 1990 季度 15%），七栏番组表靠它成立，
-// 所以每次跑都要看一眼，不能只在出问题时才发现整列塌成「星期未定」。
+// 放送星期覆盖率随年份衰减（2026 季度 83% → 1990 季度 15%），七栏番组表靠它成立。
 const weekdayDist = [1, 2, 3, 4, 5, 6, 7].map((d) => data.filter((x) => x.w === d).length);
 const withWeekday = weekdayDist.reduce((n, c) => n + c, 0);
-console.log(`放送星期覆盖：${withWeekday}/${data.length}（${(withWeekday / data.length * 100).toFixed(1)}%）；周一至周日 ${weekdayDist.join(' / ')}`);
+// 当前水位：题材 50.7%、放送星期 33.7%。阈值略低于当前值，只拦字段大面积丢失的整列塌方，
+// 正常波动不误伤；阈值刻意不设高，避免把「提升覆盖率」混进校验门禁。
+const floors = [
+  ['题材', rate(withGenre), 0.45],
+  ['放送星期', rate(withWeekday), 0.28],
+];
+floors.forEach(([name, r, min]) => {
+  if (r < min) issues.coverage.push(`${name} 覆盖率 ${(r * 100).toFixed(1)}% < ${(min * 100).toFixed(0)}%`);
+});
+
+const total = Object.values(issues).reduce((n, arr) => n + arr.length, 0);
+Object.keys(issues).forEach((key) => {
+  const arr = issues[key];
+  if (arr.length) console.log(`FAIL ${label[key]}：${arr.length} 条，示例 ${arr.slice(0, 5).join(', ')}`);
+});
+
+console.log(`题材覆盖：${withGenre}/${data.length}（${pct(withGenre)}）`);
+console.log(`题材分布：${dist || '无'}`);
+console.log(`放送星期覆盖：${withWeekday}/${data.length}（${pct(withWeekday)}）；周一至周日 ${weekdayDist.join(' / ')}`);
 console.log(`条目总数：${data.length}；问题总数：${total}`);
 process.exit(total ? 1 : 0);

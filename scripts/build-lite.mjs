@@ -1,7 +1,8 @@
 // 由完整数据生成首屏轻量数据：只保留最新一年，其余年份在首屏后异步加载
-import { readFile, writeFile, rename } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { writeFileAtomic } from './lib/data-kit.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -30,10 +31,9 @@ export async function buildLite() {
     'window.ANIME_LITE = true;\n' +
     `window.ANIME_DATA = ${JSON.stringify(lite)};\n`;
   // 原子替换：lite 与主库同一次 fetch 里先后写，中断时不能留下半截首屏数据。
+  // writeFileAtomic 来自 ./lib/data-kit.mjs（单一真源，含失败清理）
   const liteFile = path.join(ROOT, 'data', 'anime-lite.js');
-  const liteTmp = liteFile + '.' + process.pid + '.tmp';
-  await writeFile(liteTmp, content, 'utf8');
-  await rename(liteTmp, liteFile);
+  await writeFileAtomic(liteFile, content, 'utf8');
   return { total: all.length, lite: lite.length };
 }
 

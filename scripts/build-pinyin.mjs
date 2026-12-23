@@ -1,11 +1,14 @@
 // 为番剧数据补充拼音首字母字段 py，便于按首字母搜索；生成后同步刷新轻量数据
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pinyin } from 'pinyin-pro';
+import { writeFileAtomic as writeAtomic } from './lib/data-kit.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const FULL_FILE = path.join(ROOT, 'data', 'anime-data.js');
+
+// 主库 5.88MB 原子写来自 ./lib/data-kit.mjs（单一真源，含失败清理）
 
 export function initials(text) {
   if (!text) return '';
@@ -31,12 +34,15 @@ export async function addPinyin() {
       changed += 1;
     }
   });
+  // 没有实际变化就不写盘，也不重置 generatedAt：否则每次跑拼音都像数据更新，
+  // 逼着升 SW、污染 diff（与 galgame/scripts/build-pinyin.mjs 同口径）。
+  if (!changed) return { total: all.length, changed };
   // 更新生成时间，作为 jsDelivr 的缓存版本参数
   meta.generatedAt = new Date().toISOString();
   const content = '// 由 scripts/fetch-bangumi.mjs 生成，请勿手动修改\n' +
     `window.ANIME_META = ${JSON.stringify(meta)};\n` +
     `window.ANIME_DATA = ${JSON.stringify(all)};\n`;
-  await writeFile(FULL_FILE, content, 'utf8');
+  await writeAtomic(FULL_FILE, content);
   return { total: all.length, changed };
 }
 

@@ -5,12 +5,13 @@
 // --allow-shrink：本次合并条数不足现有 90% 时仍允许写盘（默认拒写）。
 // --keep-existing：条目集合与其余字段沿用现有快照，只从季度缓存补放送星期（w）。
 
-import { mkdir, writeFile, readFile, access, rename } from 'node:fs/promises';
+import { mkdir, readFile, access } from 'node:fs/promises';
 import path from 'node:path';
 import { assertFlags, envNumber } from './args.mjs';
 import { buildLite } from './build-lite.mjs';
 import { initials } from './build-pinyin.mjs';
 import { genreIdsFromNames, rawTagNames } from './genres.mjs';
+import { isRealDate, writeFileAtomic as writeAtomic } from './lib/data-kit.mjs';
 
 // 抓取源：默认第三方镜像。若该镜像失效，可通过 BGM_API_BASE 环境变量指向
 // 兼容同样 /v0/search/subjects 协议的替代镜像，无需改代码：
@@ -70,21 +71,28 @@ async function exists(file) {
   }
 }
 
-// 数据文件必须原子替换：直接 writeFile 3.3MB 时，Ctrl-C / 磁盘满 / 断电会留下
-// 半截 `window.ANIME_DATA = [..`，页面解析失败整库不可用；季度缓存被截断则下一轮
-// 连离线重建都做不了。先写同目录临时文件再 rename，rename 在同分区是原子的。
-async function writeAtomic(file, content) {
-  const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, content, 'utf8');
-  await rename(tmp, file);
-}
+// 原子写 writeAtomic 来自 ./lib/data-kit.mjs（单一真源，含失败清理）
 
 // 缓存读取一律走这里：损坏/被截断/结构不对都当作「没有缓存」，交给调用方重抓，
 // 不能让 JSON.parse 的 SyntaxError 直接掀掉整轮（那会连离线重建也做不了）。
-async function readCache(file) {
+// 新格式是 { generatedAt, count, items }：空数组、无 count 的旧格式都视为损坏，
+// 命中即重抓——否则一个静默写空的季度会被下一轮当成「合法空季度」永久跳过。
+// 旧格式裸数组仅在 allowLegacy（离线重建 / 抓取失败回退）时读取，避免历史缓存全废。
+async function readCache(file, { allowLegacy = false } = {}) {
   try {
     const parsed = JSON.parse(await readFile(file, 'utf8'));
-    return Array.isArray(parsed) ? parsed : null;
+    if (Array.isArray(parsed)) {
+      if (!parsed.length) return null; // 空数组一律损坏，不能当空季度缓存
+      return allowLegacy ? parsed : null;
+    }
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.items)) {
+      const count = Number(parsed.count);
+      // count 必须存在且与 items 对齐；count=0 还要有生成时间（源确认 total=0 才写得出）
+      if (!Number.isInteger(count) || count < 0 || count !== parsed.items.length) return null;
+      if (!count && !parsed.generatedAt) return null;
+      return parsed.items;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -187,7 +195,7 @@ function aliasList(item) {
   };
 
   for (const box of boxes) {
-    if (!box || !/别名|alias/i.test(String(box.key || ''))) continue;
+    if (!box || !/别名|alias|译名/i.test(String(box.key || ''))) continue;
     const val = box.value;
     if (Array.isArray(val)) {
       for (const one of val) {
@@ -233,6 +241,8 @@ function airWeekday(item) {
   return 0;
 }
 
+// isRealDate 来自 ./lib/data-kit.mjs（与 check-data 同口径，单一真源）
+
 function slim(item) {
   // 没有可用 id 的条目不能进快照：下游去重靠 item.i，undefined 会把第一条之后
   // 同批所有条目都当成重复丢掉，且没有任何告警。
@@ -249,7 +259,7 @@ function slim(item) {
     i: id,
     n: item.name || '',
     cn: item.name_cn || '',
-    d: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '',
+    d: isRealDate(date) ? date : '',
     w: airWeekday(item),
     p: item.platform || '',
     e: Number.isInteger(eps) && eps >= 0 ? eps : 0,
@@ -269,6 +279,7 @@ async function crawlQuarter(quarter) {
   const items = [];
   let offset = 0;
   let total = Infinity;
+  let reportedTotal = null; // 源明确声明的总量；null=未声明，0=合法空季度
   let skipped = 0;
 
   while (offset < total) {
@@ -276,7 +287,8 @@ async function crawlQuarter(quarter) {
     // total 缺失/为 0 时不能当成「已抓完」：镜像省略该字段时原先只会留下首页 20 条，
     // 整个季度静默截断。未知总量按「翻到短页为止」处理。
     const reported = Number(data.total);
-    total = Number.isFinite(reported) && reported > 0 ? reported : Infinity;
+    reportedTotal = Number.isFinite(reported) && reported >= 0 ? reported : null;
+    total = reportedTotal > 0 ? reportedTotal : Infinity;
     const page = Array.isArray(data.data) ? data.data : [];
     for (const raw of page) {
       if (raw.nsfw) continue;
@@ -285,14 +297,35 @@ async function crawlQuarter(quarter) {
       else skipped += 1;
     }
     offset += page.length;
-    if (!page.length || page.length < PAGE_SIZE) break;
+    if (!page.length) {
+      // 首页空页：除非源明确说 total=0，否则是限流/镜像异常，绝不能落空缓存
+      if (offset === 0 && reportedTotal !== 0) {
+        throw new Error(`${quarter.key} 首页返回空数据（total=${data.total ?? '未声明'}），拒绝写入空缓存`);
+      }
+      break; // offset>0：翻到末页后的空页，正常结束
+    }
+    if (page.length < PAGE_SIZE) {
+      // 短页却没取满源声明的总量 = 分页静默截断，落盘会永久丢失后半季度
+      if (Number.isFinite(total) && offset < total) {
+        throw new Error(`${quarter.key} 只取到 ${offset}/${total} 条便遇到短页，拒绝写入残缺缓存`);
+      }
+      break;
+    }
     if (offset < total) await sleep(DELAY_MS);
   }
   if (skipped) console.warn(`    ${quarter.key} 跳过 ${skipped} 条无法解析的条目`);
 
+  // 只有抓到条目、或源确认 total=0，才允许写缓存；否则空数组会让本季度永久静默丢失
+  if (!items.length && reportedTotal !== 0) {
+    throw new Error(`${quarter.key} 本轮没有可用条目且源未确认 total=0，拒绝写入空缓存`);
+  }
   await writeAtomic(
     path.join(buildDir, `${quarter.key}.json`),
-    JSON.stringify(items),
+    JSON.stringify({
+      generatedAt: new Date().toISOString(),
+      count: items.length,
+      items,
+    }),
   );
   return items.length;
 }
@@ -372,7 +405,7 @@ async function readExistingSnapshot() {
 // --keep-existing：条目集合与其余字段全部沿用现有快照，只从本轮季度缓存补放送星期（w）。
 // 为什么需要它：镜像现在每季给出的条目数是旧快照的两倍（2026-12-11 实测：1990-01 旧 15 /
 // 新 45，2016-10 旧 138 / 新 258），全量重抓会让条目数与体积一起翻倍——那是独立议题，
-// 不该混在「补一个字段」里。META 原样保留：条目数据本身没有变新，只有派生字段是新的。
+// 不该混在「补一个字段」里。META 除字段确有变化时更新 generatedAt 外原样保留。
 async function keepExisting(all, fetched) {
   const { meta, data } = await readExistingSnapshot();
   const crawledIds = new Set();
@@ -401,7 +434,10 @@ async function keepExisting(all, fetched) {
     return rest;
   });
 
-  const content = `// 由 scripts/fetch-bangumi.mjs 生成，请勿手动修改\nwindow.ANIME_META = ${JSON.stringify(meta)};\nwindow.ANIME_DATA = ${JSON.stringify(kept)};\n`;
+  // 字段真的变了就刷新 generatedAt：沿用旧时间戳会让补完 w 的快照在 CDN 上一直不更新。
+  // 没有变化则原样保留，避免无意义地重写主库与 lite。
+  const nextMeta = (patched || cleared) ? { ...meta, generatedAt: new Date().toISOString() } : meta;
+  const content = `// 由 scripts/fetch-bangumi.mjs 生成，请勿手动修改\nwindow.ANIME_META = ${JSON.stringify(nextMeta)};\nwindow.ANIME_DATA = ${JSON.stringify(kept)};\n`;
   await writeAtomic(outFile, content);
   await buildLite();
 
@@ -464,11 +500,14 @@ async function main() {
 
     // 缓存读取走 readCache：季度缓存是上一轮进程写的中间产物，可能被中断/手改
     // 截断。裸 JSON.parse 会让整轮直接崩掉，连「用其余缓存离线重建」都做不到。
-    let items = (!REFRESH && await exists(cacheFile)) ? await readCache(cacheFile) : null;
+    // 在线时旧格式裸数组/空数组都按损坏重抓；离线重建时仍读旧格式，保住历史缓存
+    let items = (!REFRESH && await exists(cacheFile))
+      ? await readCache(cacheFile, { allowLegacy: sourceMode === 'offline' })
+      : null;
     if (items) {
       // 命中缓存，无需联网
     } else {
-      if (!REFRESH && await exists(cacheFile)) console.warn(`    ${quarter.key} 缓存损坏，改为重新抓取`);
+      if (!REFRESH && await exists(cacheFile)) console.warn(`    ${quarter.key} 缓存损坏或为空，改为重新抓取`);
       try {
         const count = await crawlQuarter(quarter);
         items = (await readCache(cacheFile)) || [];
@@ -477,8 +516,8 @@ async function main() {
         console.log(`[${idx + 1}/${quarters.length}] ${quarter.key} 抓取 ${count} 部`);
       } catch (err) {
         console.error(`[${idx + 1}/${quarters.length}] ${quarter.key} 失败：${err.message}`);
-        // 刷新失败时退回旧缓存，避免整季度数据丢失（旧缓存损坏则视为没有）
-        const oldItems = await readCache(cacheFile);
+        // 刷新失败时退回旧缓存，避免整季度数据丢失（回退路径仍兼容旧格式）
+        const oldItems = await readCache(cacheFile, { allowLegacy: true });
         if (oldItems) {
           items = oldItems;
           console.warn(`    ${quarter.key} 使用旧缓存`);
