@@ -60,6 +60,8 @@ jobs:
         uses: stefanzweifel/git-auto-commit-action@v7
         with:
           commit_message: "chore(data): 定时自动刷新"
+          # 代码封板（2026-12-24）：自动提交仅限数据与统计文案，代码改动不被夹带
+          file_pattern: "data/ README.md"
 
       - name: 失败时告警
         # timeout-minutes 取消时结论是 cancelled，failure() 不成立会静默漏告警（2026-12-21 实证）
